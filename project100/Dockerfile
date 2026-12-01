@@ -1,6 +1,6 @@
 # Project 100 server image for a cloud host (Render, Railway, Fly.io, any Docker host).
 # Data (worlds, saves, API keys entered in the browser) lives in /data: mount a persistent disk there.
-FROM node:22.23.5-bookworm-slim
+FROM node:22-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
