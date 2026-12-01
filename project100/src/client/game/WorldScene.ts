@@ -532,6 +532,8 @@ export class WorldScene extends Phaser.Scene {
     for (const sp of s.speech) {
       if (sp.until < now) continue;
       if (sp.kind === 'think' && !(s.showThoughts || s.selected === sp.agentId)) continue;
+      // zoomed far out, a crowd of bubbles hides the map: only the selected person keeps theirs
+      if (zoom < 0.9 && s.selected !== sp.agentId && !s.showThoughts) continue;
       const a = this.agentSprites.get(sp.agentId);
       if (!a) continue;
       const key = sp.agentId + sp.kind;
