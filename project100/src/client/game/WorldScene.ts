@@ -729,11 +729,24 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Screen-fixed layers (night, fog, winter tint, rain, snow) still get the camera zoom applied
+   * around the screen centre, so they would shrink when zoomed out and leave a lit rectangle.
+   * Counter-scale them so they always cover exactly the screen.
+   */
+  private fitToScreen(o: Phaser.GameObjects.Components.Transform) {
+    const cam = this.cameras.main;
+    const z = cam.zoom, cx = cam.width / 2, cy = cam.height / 2;
+    o.setScale(1 / z);
+    o.setPosition(cx - cx / z, cy - cy / z);
+  }
+
   private updateLighting() {
     const s = store.get();
     const dark = s.stats?.darkness ?? 0;
     const weather = s.stats?.weather ?? 'clear';
     const cam = this.cameras.main;
+    for (const o of [this.night, this.fog, this.winterTint, this.rain, this.snow] as unknown as Phaser.GameObjects.Components.Transform[]) this.fitToScreen(o);
     const dim = Math.min(0.66, dark * 0.58 + (weather === 'storm' ? 0.28 : weather === 'rain' ? 0.14 : weather === 'cloudy' ? 0.08 : 0));
     this.night.clear();
     if (dim > 0.01) {
