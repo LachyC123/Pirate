@@ -28,7 +28,7 @@ export function PhaserView() {
       game.scale.parent = el;
       game.scale.refresh();
     }
-    const ro = new ResizeObserver(() => game?.scale.resize(el.clientWidth, el.clientHeight));
+    const ro = new ResizeObserver(() => { if (el.clientWidth > 16 && el.clientHeight > 16) game?.scale.resize(el.clientWidth, el.clientHeight); });
     ro.observe(el);
     return () => { ro.disconnect(); };
   }, []);

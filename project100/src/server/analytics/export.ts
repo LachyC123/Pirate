@@ -37,7 +37,7 @@ export function exportJson(id: string, live: Experiment | null) {
 
 function csv(rows: Record<string, unknown>[]): string {
   if (!rows.length) return '';
-  const cols = Array.from(rows.reduce((s, r) => { Object.keys(r).forEach((k) => s.add(k)); return s; }, new Set<string>()));
+  const cols = Array.from(rows.reduce((s, r) => { Object.keys(r).forEach((k) => { if (r[k] !== undefined) s.add(k); }); return s; }, new Set<string>()));
   const esc = (v: unknown) => {
     if (v === null || v === undefined) return '';
     const s = typeof v === 'object' ? JSON.stringify(v) : String(v);

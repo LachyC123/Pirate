@@ -28,6 +28,8 @@ npm test
 | API downtime | alternating provider errors and garbage responses leave inventories, life and pending flags consistent and release all reservations |
 | 100 agents | 400 ticks with 100 agents stay well under the frame budget |
 
+`tests/providers.test.ts` runs each provider against a local fake HTTP endpoint (no real keys, no network). It checks the exact wire format: the Anthropic SDK request has a cached system prompt, JSON-schema output, effort, refusal-fallback beta and no sampling parameters, and the reported usage is parsed. It checks graceful retry without an optional feature a model rejects, classification of 429 as retryable with Retry-After, scrubbing of keys from error text, OpenAI JSON mode and reasoning effort, keyless local servers, and that Gemini sends its key in a header rather than the URL.
+
 The mock provider is used for development and tests and makes no network calls. It is labelled `MOCK` everywhere in the interface and in records (`controller: mock`). It runs the full pipeline (context building, JSON text, parsing, validation, latency, occasional malformed output controlled by `MOCK_INVALID_RATE`).
 
 ## Headless runs and benchmark

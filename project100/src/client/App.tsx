@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { store, useStore } from './store';
 import { control } from './net';
 import { PhaserView } from './ui/PhaserView';
@@ -11,6 +11,7 @@ import { History } from './ui/History';
 import { Analytics } from './ui/Analytics';
 import { WorldPanel } from './ui/WorldPanel';
 import { OverlayPanel, Minimap, ReplayBar } from './ui/WorldWidgets';
+import { setSound, soundOn } from './audio';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 
@@ -21,6 +22,7 @@ function TopBar() {
   const exp = useStore((s) => s.experimentId);
   const config = useStore((s) => s.config);
   const [toast, setToast] = useState<string | null>(null);
+  const [sound, setSoundState] = useState(soundOn);
   const api = stats?.api;
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(null), 3500); };
   const nav = (v: typeof view) => store.set({ view: v });
@@ -51,6 +53,7 @@ function TopBar() {
             <div className="seg" title="Simulation speed">
               {SPEEDS.map((sp) => <button key={sp} className={stats.speed === sp ? 'on' : ''} onClick={() => control('speed', sp)}>{sp < 1 ? `${sp}` : sp}×</button>)}
             </div>
+            <button className={`btn ${sound ? 'active' : ''}`} title="Synthesised ambience and event cues" onClick={() => { setSound(!sound); setSoundState(!sound); }}>{sound ? '🔊' : '🔈'}</button>
             <button className="btn" title="Save a named snapshot" onClick={async () => { const r = await control('save'); say(`Saved snapshot #${(r as any).snapshotId}`); }}>💾</button>
           </div>
         </>
@@ -98,11 +101,11 @@ function Observe() {
 export function App() {
   const view = useStore((s) => s.view);
   const exp = useStore((s) => s.experimentId);
-  useEffect(() => { if (!exp && view === 'observe') store.set({ view: 'setup' }); }, [exp, view]);
   return (
     <div className="app">
       <TopBar />
       {view === 'observe' && exp && <Observe />}
+      {view === 'observe' && !exp && <div className="loading">Connecting to the simulation server…</div>}
       {view === 'setup' && <Setup />}
       {view === 'experiments' && <Experiments />}
       {view === 'history' && <History />}

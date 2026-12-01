@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { store, useStore } from '../store';
 import { api } from '../net';
+import { cameraView } from '../game/WorldScene';
 
 const INTERVENTIONS: [string, string, string][] = [
   ['resource_shortage', 'Resource shortage', 'Food plants near the camera centre wither (80% reduction).'],
@@ -21,7 +22,7 @@ export function WorldPanel() {
   const live = groups.filter((g) => !g.dissolved).sort((a, b) => b.members.length - a.members.length);
   const gone = groups.filter((g) => g.dissolved);
   const intervene = async (type: string) => {
-    const cam = (await import('../game/WorldScene')).cameraView;
+    const cam = cameraView;
     try {
       const r = await api('/intervene', { body: { type, x: cam.x + cam.w / 2, y: cam.y + cam.h / 2, radius: 25, kind: type === 'weather' ? 'storm' : undefined } });
       setMsg(r.detail);

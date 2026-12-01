@@ -73,6 +73,8 @@ export function useStore<T>(sel: (s: State) => T): T {
   return sel(state);
 }
 
+let helloSeen = false;
+
 export function handleMessage(m: ServerMessage) {
   const s = state;
   switch (m.t) {
@@ -80,8 +82,10 @@ export function handleMessage(m: ServerMessage) {
       if (m.experimentId !== s.experimentId) {
         Object.assign(s, { world: null, terrain: null, nodes: new Map(), structures: [], corpses: [], settlements: [], agents: [], agentMap: new Map(), groups: [], groupMap: new Map(), events: [], frame: null, selected: null, territory: null, replay: null });
       }
+      if (!helloSeen) s.view = m.experimentId ? 'observe' : 'setup';
+      else if (!m.experimentId && s.view === 'observe') s.view = 'setup';
+      helloSeen = true;
       s.experimentId = m.experimentId; s.config = m.config;
-      if (!m.experimentId && s.view === 'observe') s.view = 'setup';
       break;
     case 'static': {
       s.world = m.world;

@@ -57,12 +57,13 @@ export class WorldScene extends Phaser.Scene {
 
   create() {
     sceneRef.scene = this;
+    (window as any).__p100scene = this;
     this.cameras.main.setBackgroundColor('#0d1b2a');
     this.makeBaseTextures();
     this.overlay = this.add.graphics().setDepth(2_000_000);
     this.fxLayer = this.add.graphics().setDepth(1_500_000);
     this.selRing = this.add.graphics().setDepth(5);
-    const { width, height } = this.scale;
+    const width = Math.max(16, this.scale.width), height = Math.max(16, this.scale.height);
     this.night = this.add.renderTexture(0, 0, width, height).setScrollFactor(0).setOrigin(0).setDepth(1_800_000);
     this.lightImg = this.make.image({ x: 0, y: 0, key: 'light', add: false });
     this.fog = this.add.rectangle(0, 0, width, height, 0xc8d0d8, 0).setScrollFactor(0).setOrigin(0).setDepth(1_790_000);
@@ -72,6 +73,7 @@ export class WorldScene extends Phaser.Scene {
     }).setScrollFactor(0).setDepth(1_850_000);
     for (let i = 0; i < 70; i++) this.glints.push(this.add.image(0, 0, 'glint0').setVisible(false).setDepth(-900).setAlpha(0.8));
     this.scale.on('resize', (s: Phaser.Structs.Size) => {
+      if (s.width < 16 || s.height < 16) return;
       this.night.resize(s.width, s.height);
       this.fog.setSize(s.width, s.height);
       (this.rain as any).setConfig?.({});
@@ -436,7 +438,9 @@ export class WorldScene extends Phaser.Scene {
       if (b.text !== text) b.setText(text);
       const sc = Math.max(0.5, 1.4 / zoom);
       b.setScale(sc);
-      b.setPosition(a.x, a.y - 30 - (sp.kind === 'think' ? 0 : 0) - (sp.kind === 'say' && this.bubbles.has(sp.agentId + 'think') && active.has(sp.agentId + 'think') ? b.height * sc + 4 : 0));
+      const labelLift = a.label.visible ? 14 / zoom * 1.6 : 0;
+      const stackLift = sp.kind === 'say' && active.has(sp.agentId + 'think') && this.bubbles.has(sp.agentId + 'think') ? this.bubbles.get(sp.agentId + 'think')!.height * this.bubbles.get(sp.agentId + 'think')!.scaleY + 3 : 0;
+      b.setPosition(a.x, a.y - 29 - labelLift - stackLift);
       b.setAlpha(Math.min(1, (sp.until - now) / 600));
     }
     for (const [k, b] of this.bubbles) if (!active.has(k)) { b.destroy(); this.bubbles.delete(k); }
@@ -489,7 +493,7 @@ export class WorldScene extends Phaser.Scene {
     const dark = s.stats?.darkness ?? 0;
     const weather = s.stats?.weather ?? 'clear';
     const cam = this.cameras.main;
-    const dim = Math.min(0.78, dark * 0.72 + (weather === 'storm' ? 0.28 : weather === 'rain' ? 0.14 : weather === 'cloudy' ? 0.08 : 0));
+    const dim = Math.min(0.66, dark * 0.58 + (weather === 'storm' ? 0.28 : weather === 'rain' ? 0.14 : weather === 'cloudy' ? 0.08 : 0));
     this.night.clear();
     if (dim > 0.01) {
       this.night.fill(0x0b1430, dim);

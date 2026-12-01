@@ -1,0 +1,60 @@
+# Features and known limitations
+
+## Implemented
+
+**World**
+- Seeded procedural island (three sizes) with percentile-normalised terrain: deep sea, coastal shallows, beaches, grassland, forest, dirt, rocky hills, impassable cliffs; rivers carved down valleys with fords; freshwater lakes; salt sea vs fresh water distinction; named regions.
+- Ruined towns with streets, houses and special buildings (hospital, warehouse, works, police station, general store), farmsteads with overgrown fields, roads between towns (spanning tree), bridges where roads cross rivers, broken walls and doors.
+- Finite loot in ruin containers by building type; regenerating berries, herbs, wheat, timber, fish stocks and animals; finite stone, ore and scrap. Strategic differences between regions (ore near the cliffs, scrap at the works, medicine at hospitals, farmland near farmsteads).
+- Day/night cycle, weather (clear, cloudy, rain, storm, fog) affecting vision, cold and fire.
+- Wildlife: rabbits, deer, boars that fight back, wolves that stalk at night and avoid campfires.
+
+**Agents**
+- Up to 100 agents with unique names, appearance, background, 14 personality traits (random, moderate or identical), 10 skills that improve with practice.
+- Needs: health, satiety, hydration, energy, cold exposure, bleeding, illness (food poisoning, contagious outbreaks), exhaustion collapse. One life; bodies remain for three days and can be looted or buried.
+- Inventory with weight limit (40), equipment (weapon, armour), 39 item types, 21 crafting recipes with campfire/workshop stations, recorded currencies.
+
+**Intelligence**
+- Language-model control of all strategy through a strict structured decision (action + up to four queued actions, goals, emotion, combat stance, relationship interpretations, notes to self, reconsideration triggers).
+- Providers: Anthropic Claude (official SDK, prompt caching, schema-constrained output, effort, refusal fallback with served-model recording), OpenAI, Gemini, OpenRouter, local OpenAI-compatible servers. Per-group model selection, connectivity test, live provider health.
+- Scheduler with priorities, concurrency, per-model rate limits, timeouts, exponential backoff, Retry-After, degraded/down detection and configurable pause / wait / labelled fallback. Budget with reservations and recorded costs from actual usage. Fair-time (lockstep) and real-time modes.
+- Traditional utility-AI baseline and deterministic mock provider, both labelled throughout.
+- Personalised context from the agent's own knowledge only: identity, condition, surroundings, known places with provenance, relationships, group, proposals, agreements, conversation, relevant memories, recent results.
+- Physical execution layer for every action with world validation and natural-language failure feedback.
+
+**Memory and knowledge**
+- Private memory: working (recent results), episodic, semantic, social, commitments, notes, reflections, summaries. Relevance retrieval; consolidation that never deletes originals; one-day and no-memory profiles for experiments; nightly LLM reflection producing the agent's own beliefs.
+- Perception-limited knowledge: explored map, known resources, water, structures, people (names learned by hearing them speak), bodies, settlements; rumours and shared locations marked unverified; witnesses see events from their own perspective.
+
+**Society**
+- Physical speech heard by everyone nearby, conversations, overhearing, walking away, ending conversations.
+- Gifts, trades (atomic, validated), payments in recorded currency, agreements with tracked obligations (deliveries, payments, non-aggression) and automatic detection of kept and broken promises.
+- Nine relationship dimensions updated by events (modulated by personality) and by each agent's own interpretations.
+- Organisations: founding, invitations, join requests, admission policies, decision rules (leader / majority / consensus), proposals and votes (rules, repeal, leader, expulsion, admission, roles, decision rule, admission policy, purpose, rename, diplomatic relations, issuing and granting currency, dissolution), treasuries.
+- Theft from people (contested, may be noticed) and from storage (owners discover missing items later; witnesses see it). Laws never make actions impossible.
+- Construction of 17 structure types with shared contributions and labour, wall/fence lines, gates that only owners and allies pass, watchtowers (vision and alerts), medical tents (better treatment and rest), meeting circles (speech carries further), graves with inscriptions, banners naming settlements. Farming with growth over days. Campfire fuel.
+- Combat: melee and ranged weapons, ammunition, cover via line of sight, armour, hit chance from skill, bleeding, surrender, reflex stances, attacking structures, betrayal detection for allied/truce groups.
+- Settlements detected from real clusters; territory derived from structures and presence.
+
+**Observer**
+- Phaser world view with procedural pixel art, directional and action animations, held tools and weapons, faction markers, leader crowns, status icons, speech and thought bubbles, day/night lighting with campfire glow, rain, storms, fog, water glints, combat effects, camera follow, minimap.
+- 12 overlays, including the selected agent's perception.
+- Agent list with filters (independent, faction members, leaders, injured, fighting, talking, building, thinking, dead, by model), full inspector, decision audit with exact prompts and raw responses.
+- Event feed, searchable history archive by person/faction/category, analytics (model comparison, time series, causes of death, production and consumption, inequality, spend, provider health), JSON/CSV exports.
+- Save (manual, autosave, shutdown), load, snapshots, branches from older snapshots, rerun a seed, end experiment, replay from recorded frames without API calls.
+- Sandbox interventions recorded in history and analytics. Optional synthesised sound.
+
+## Known limitations
+
+- **Live providers were not exercised during development.** The development environment had no API keys. The Anthropic integration uses the official SDK with documented parameters, and all providers degrade gracefully (optional features such as schema output, effort or fallbacks are dropped automatically if a model rejects them). Run the connectivity test and a short controlled run first.
+- **Cost figures are estimates.** They use reported token usage and the editable rates in `config/pricing.json`. Thinking/reasoning tokens are billed as output; cache pricing, rounding, regional or batch pricing and price changes can differ from your invoice. Reservations make the hard limit conservative, so the app may stop slightly below it.
+- **Decisions are not reproducible.** Identical seeds diverge as soon as model outputs differ. Recorded decisions and replay frames are the audit trail.
+- **Traditional baseline is simple.** It is a transparent utility AI, deliberately not tuned to rival language models, and is also used (labelled) as the fallback and inside the mock provider.
+- **Pathfinding uses true terrain.** When an agent travels to coordinates it has not seen, the physical layer routes around obstacles the agent has never observed. Knowledge of resources, places and people is still strictly limited.
+- **Not implemented:** carrying injured people, imprisonment (exile is possible by expulsion; restraint is not), explicit territory negotiation mechanics beyond banners, agreements and diplomatic stances, multiple simultaneous group memberships (alliances between groups serve as federations), physical collisions between agents (only light separation).
+- **Roles are labels.** Assigned roles carry no mechanical permissions; how much they matter is up to the agents.
+- **Replay** shows agent positions, structure states (hourly) and events, but not animals, speech bubbles or resource depletion over time.
+- **Temperature** is modelled as night and storm exposure mitigated by fire and shelter; there are no seasons.
+- **Memory retrieval** is lexical and relational (no embeddings), to avoid extra API costs.
+- **One experiment runs at a time** per server. The server has no authentication and binds to localhost by default.
+- **Prompt caching** is explicit for Claude. OpenAI and Gemini rely on their automatic caching where available.
