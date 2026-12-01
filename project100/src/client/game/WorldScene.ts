@@ -20,6 +20,8 @@ interface AgentSprite {
   held: Phaser.GameObjects.Image;
   armor: Phaser.GameObjects.Image;
   helm: Phaser.GameObjects.Image;
+  shield: Phaser.GameObjects.Image;
+  shieldKey: string;
   armorKey: string;
   helmKey: string;
   marker: Phaser.GameObjects.Graphics;
@@ -394,11 +396,12 @@ export class WorldScene extends Phaser.Scene {
         const held = this.add.image(0, 0, '__DEFAULT').setVisible(false);
         const armor = this.add.image(0, 0, '__DEFAULT').setOrigin(0.5, (CHAR_H - 2) / CHAR_H).setVisible(false);
         const helm = this.add.image(0, 0, '__DEFAULT').setOrigin(0.5, (CHAR_H - 2) / CHAR_H).setVisible(false);
+        const shield = this.add.image(0, 0, '__DEFAULT').setVisible(false);
         const marker = this.add.graphics();
         const label = this.add.text(0, 0, summary?.name ?? f.id, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '10px', color: '#ffffff', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
         const status = this.add.text(0, 0, '', { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: '#ffe08a', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
-        const c = this.add.container(f.x * TILE, f.y * TILE, [marker, body, armor, helm, held, label, status]);
-        a = { c, body, held, armor, helm, armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
+        const c = this.add.container(f.x * TILE, f.y * TILE, [marker, body, armor, helm, shield, held, label, status]);
+        a = { c, body, held, armor, helm, shield, shieldKey: '', armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
         this.agentSprites.set(f.id, a);
       }
       a.frame = f;
@@ -438,6 +441,18 @@ export class WorldScene extends Phaser.Scene {
         a.held.setPosition(side * 6, -9 + bob).setFlipX(f.f === 1).setRotation(side * (0.2 + swing)).setDepth(0);
         a.c.sendToBack(a.marker);
         if (f.f === 3) a.c.moveDown(a.held); else a.c.bringToTop(a.held);
+      }
+      // shield in the off hand: no swing, opposite side to the weapon, behind the body when facing away
+      const shk = anim === 'sleep' || !f.sh ? '' : `held_${f.sh}`;
+      if (shk !== a.shieldKey) {
+        a.shieldKey = shk;
+        const cnv = shk ? art.drawHeldItem(f.sh!) : null;
+        if (cnv) { this.tex(shk, () => cnv); a.shield.setTexture(shk).setVisible(true); } else a.shield.setVisible(false);
+      }
+      if (a.shield.visible) {
+        const side = f.f === 1 ? -1 : 1;
+        a.shield.setPosition(-side * 6, -8 + bob).setFlipX(f.f === 1);
+        if (f.f === 3) a.c.moveBelow(a.shield, a.body); else a.c.moveAbove(a.shield, a.helm);
       }
       // group marker + leader crown
       const group = f.g ? s.groupMap.get(f.g) : undefined;

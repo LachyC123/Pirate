@@ -39,6 +39,7 @@ export interface AgentFrame {
   w?: string;         // weapon or tool in hand
   ar?: string;        // body armour worn
   hd?: string;        // head armour worn
+  sh?: string;        // shield carried in the off hand
   h: number;          // health
   g?: string;         // group id
   s?: number;         // status flags bitmask (see FLAG_*)

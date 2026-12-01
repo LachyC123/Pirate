@@ -73,6 +73,8 @@ export function agentFrames(sim: Simulation): AgentFrame[] {
     if (held) f.w = held;
     if (a.equipped.armor && a.inventory[a.equipped.armor]) f.ar = a.equipped.armor;
     if (a.equipped.head && a.inventory[a.equipped.head]) f.hd = a.equipped.head;
+    const shield = bestOf(a, 'guard').id;
+    if (shield) f.sh = shield;
     if (a.groupId) f.g = a.groupId;
     if (a.path && a.pathGoal) { f.tx = a.pathGoal[0]; f.ty = a.pathGoal[1]; }
     return f;
