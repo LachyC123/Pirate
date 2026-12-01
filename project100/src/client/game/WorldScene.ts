@@ -112,14 +112,35 @@ export class WorldScene extends Phaser.Scene {
 
   private setupInput() {
     const cam = this.cameras.main;
-    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => { this.drag = { x: p.x, y: p.y, sx: cam.scrollX, sy: cam.scrollY, moved: false }; });
+    this.input.addPointer(1); // second finger for pinch-zoom
+    let pinch: { d: number; zoom: number; mx: number; my: number } | null = null;
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      const p1 = this.input.pointer1, p2 = this.input.pointer2;
+      if (p1.isDown && p2.isDown) {
+        pinch = { d: Math.max(10, Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y)), zoom: cam.zoom, mx: (p1.x + p2.x) / 2, my: (p1.y + p2.y) / 2 };
+        this.drag = null;
+        return;
+      }
+      this.drag = { x: p.x, y: p.y, sx: cam.scrollX, sy: cam.scrollY, moved: false };
+    });
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      const p1 = this.input.pointer1, p2 = this.input.pointer2;
+      if (pinch && p1.isDown && p2.isDown) {
+        const d = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
+        const before = cam.getWorldPoint(pinch.mx, pinch.my);
+        cam.setZoom(Phaser.Math.Clamp(pinch.zoom * (d / pinch.d), 0.35, 6));
+        const after = cam.getWorldPoint(pinch.mx, pinch.my);
+        cam.scrollX += before.x - after.x; cam.scrollY += before.y - after.y;
+        store.set({ follow: false });
+        return;
+      }
       if (!this.drag || !p.isDown) return;
       const dx = p.x - this.drag.x, dy = p.y - this.drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) { this.drag.moved = true; store.set({ follow: false }); }
       if (this.drag.moved) cam.setScroll(this.drag.sx - dx / cam.zoom, this.drag.sy - dy / cam.zoom);
     });
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
+      if (pinch) { if (!this.input.pointer1.isDown && !this.input.pointer2.isDown) pinch = null; this.drag = null; return; }
       if (this.drag && !this.drag.moved) this.pick(p.worldX, p.worldY, p.event instanceof MouseEvent && p.event.detail >= 2);
       this.drag = null;
     });
@@ -148,7 +169,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private pick(wx: number, wy: number, dbl: boolean) {
-    let best: string | null = null, bd = 18;
+    let best: string | null = null, bd = 18 / Math.min(1, this.cameras.main.zoom / 2) + (this.sys.game.device.input.touch ? 6 : 0);
     for (const [id, a] of this.agentSprites) {
       const d = Math.hypot(a.x - wx, a.y - 10 - wy);
       if (d < bd) { bd = d; best = id; }

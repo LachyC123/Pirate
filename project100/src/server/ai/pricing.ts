@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Usage } from './providers/base';
+import defaults from '../../../config/pricing.json';
+import { APP_HOME } from '../paths';
 
 export interface Price { input: number; output: number; cacheRead: number; cacheWrite: number }
 
@@ -8,14 +10,17 @@ let table: Record<string, Price> | null = null;
 
 function load(): Record<string, Price> {
   if (table) return table;
+  // Built-in price list, optionally overridden by config/pricing.json in the app folder.
+  let raw: Record<string, unknown> = { ...(defaults as Record<string, unknown>) };
   try {
-    const raw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'config/pricing.json'), 'utf8'));
-    table = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_'))) as Record<string, Price>;
-  } catch {
-    table = { default: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, local: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
-  }
+    const file = path.join(APP_HOME, 'config', 'pricing.json');
+    if (fs.existsSync(file)) raw = { ...raw, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
+  } catch { /* keep built-in prices */ }
+  table = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_'))) as Record<string, Price>;
   return table;
 }
+
+export function reloadPricing() { table = null; }
 
 export function priceFor(provider: string, model: string): { price: Price; known: boolean } {
   const t = load();

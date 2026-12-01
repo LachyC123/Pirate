@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import type { WorldEvent } from '../sim/types';
+import { APP_HOME } from '../paths';
 import type { MemoryItem } from '../memory/memory';
 import type { DecisionRecord } from '../ai/cognition';
 
-export const DATA_DIR = path.resolve(process.env.P100_DATA_DIR ?? path.join(process.cwd(), 'data'));
+export const DATA_DIR = path.resolve(process.env.P100_DATA_DIR ?? path.join(APP_HOME, 'data'));
 export const EXPERIMENTS_DIR = path.join(DATA_DIR, 'experiments');
 
 const SCHEMA = `

@@ -1,10 +1,12 @@
 {
   "name": "project-100",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.1.0",
   "description": "Project 100: an autonomous AI civilization experiment. 100 language-model agents, one shared world.",
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "npm run build:client && node --disable-warning=ExperimentalWarning --import tsx src/server/main.ts",
     "server": "node --disable-warning=ExperimentalWarning --import tsx src/server/main.ts",
@@ -13,7 +15,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/bench.ts",
-    "headless": "node --disable-warning=ExperimentalWarning --import tsx scripts/headless.ts"
+    "headless": "node --disable-warning=ExperimentalWarning --import tsx scripts/headless.ts",
+    "build:exe": "node scripts/build-exe.mjs --platform win",
+    "build:exe:linux": "node scripts/build-exe.mjs --platform linux"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",

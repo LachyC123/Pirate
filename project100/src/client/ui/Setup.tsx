@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { store } from '../store';
 import { api } from '../net';
 import type { ExperimentConfig, ModelGroup } from '../../shared/config';
+import { ProviderKeys, PhoneAccess, type ProviderInfo } from './Connections';
 
 interface Preset { id: string; title: string; summary: string; config: ExperimentConfig }
-interface ProviderInfo { id: string; label: string; configured: boolean; models: string[] }
 
 const num = (v: string) => (v === '' ? 0 : Number(v));
 
@@ -23,8 +23,12 @@ export function Setup() {
   const [prices, setPrices] = useState<Record<string, any>>({});
 
   useEffect(() => {
-    api<Preset[]>('/presets').then((p) => { setPresets(p); setC(p.find((x) => x.id === 'standard')!.config); });
-    api<ProviderInfo[]>('/providers').then(setProviders);
+    Promise.all([api<Preset[]>('/presets'), api<ProviderInfo[]>('/providers')]).then(([p, prov]) => {
+      setPresets(p); setProviders(prov);
+      // with no AI connected yet, start on the free offline demo
+      const first = prov.some((x) => x.configured) ? 'standard' : 'mock_demo';
+      setPresetId(first); setC(p.find((x) => x.id === first)!.config);
+    });
   }, []);
   useEffect(() => {
     if (!c) return;
@@ -82,7 +86,12 @@ export function Setup() {
       <p className="lede">Configure the world and the minds that will live in it, then press Begin. Nobody is told to build a civilization. The world provides mechanics, and the agents decide what to do with them.</p>
 
       <div className="box">
-        <h2>Preset</h2>
+        <h2>1 · Connect an AI {providers.some((p) => p.configured) ? <span className="badge llm" style={{ marginLeft: 6 }}>ready</span> : <span className="badge" style={{ marginLeft: 6 }}>optional for the offline demo</span>}</h2>
+        <ProviderKeys providers={providers} onChange={setProviders} />
+      </div>
+
+      <div className="box">
+        <h2>2 · Choose a preset</h2>
         <div className="cards">
           {presets.map((p) => (
             <div key={p.id} className={`card click ${presetId === p.id ? 'on' : ''}`} onClick={() => { setPresetId(p.id); setC({ ...p.config }); }}>
@@ -93,7 +102,7 @@ export function Setup() {
       </div>
 
       <div className="box">
-        <h2>Minds — {total} agent{total === 1 ? '' : 's'} {total > 100 && <span className="neg">(maximum 100)</span>}</h2>
+        <h2>3 · Minds — {total} agent{total === 1 ? '' : 's'} {total > 100 && <span className="neg">(maximum 100)</span>}</h2>
         <div className="group-row head"><span>Group label</span><span>Agents</span><span>Controller</span><span>Provider</span><span>Model</span><span>Memory</span><span>Effort</span><span /></div>
         {c.groups.map((g, i) => {
           const prov = providers.find((p) => p.id === g.provider);
@@ -127,14 +136,7 @@ export function Setup() {
           <button className="btn sm" disabled={c.groups.length >= 8} onClick={() => setC({ ...c, groups: [...c.groups, { id: `g${Date.now() % 100000}`, label: 'New group', count: 0, controller: 'llm', provider: 'anthropic', model: 'claude-opus-5-5', memory: 'full', effort: 'low' }] })}>＋ Add group</button>
           <span className="dim" style={{ fontSize: 12 }}>Groups are interleaved across spawn points so no model gains a geographic advantage.</span>
         </div>
-        <div style={{ marginTop: 12 }}>
-          <h2 style={{ marginTop: 12 }}>Providers</h2>
-          {providers.map((p) => (
-            <div key={p.id} className="provider"><span className="dot" style={{ background: p.configured ? 'var(--good)' : 'var(--dim)' }} /><b style={{ width: 200 }}>{p.label}</b><span className="dim">{p.configured ? 'configured on the server' : 'not configured — add its key/endpoint to .env and restart'}</span></div>
-          ))}
-          <div className="note" style={{ marginTop: 8 }}>API keys live only in the server's .env file. They are never sent to this page, included in prompts, logs or exports, or stored in experiment files.</div>
-        </div>
-        {unconfigured.length > 0 && <div className="note bad" style={{ marginTop: 10 }}>{unconfigured.map((g) => g.label).join(', ')} use{unconfigured.length === 1 ? 's' : ''} a provider with no key configured. Those agents will not be able to think. Depending on “When the AI is unavailable” the experiment will pause, wait, or switch them to the labelled traditional-AI fallback.</div>}
+        {unconfigured.length > 0 && <div className="note bad" style={{ marginTop: 10 }}>{unconfigured.map((g) => g.label).join(', ')} use{unconfigured.length === 1 ? 's' : ''} a provider that is not connected yet (paste its key in step 1). Those agents will not be able to think. Depending on “When the AI is unavailable” the experiment will pause, wait, or switch them to the labelled traditional-AI fallback.</div>}
       </div>
 
       <div className="grid2">
@@ -185,6 +187,7 @@ export function Setup() {
           Rough cost guide: about <b>${estimate.perDay.toFixed(2)}</b> per in-world day (~{Math.round(estimate.decisionsPerAgentDay)} decisions per agent per day, ~7k prompt tokens each, cached system prompt where supported). Actual spend depends on how eventful the world becomes. Your hard limit is <b>${c.budgetUsd.toFixed(2)}</b>, enough for very roughly {estimate.perDay > 0 ? (c.budgetUsd / estimate.perDay).toFixed(1) : '∞'} days.{estimate.unknown ? ' Some model prices are unknown, so the default rate is used.' : ''} Recorded costs use actual token usage and the rates in config/pricing.json. Your provider's invoice is the authoritative figure. Start with a short controlled run (for example 10 agents, 1 day) before a long one.
         </div>
       )}
+      <PhoneAccess />
       {error && <div className="note bad" style={{ marginBottom: 12 }}>{error}</div>}
       <div className="row"><button className="btn primary" style={{ padding: '10px 22px', fontSize: 15 }} disabled={busy || total < 1 || total > 100} onClick={start}>{busy ? 'Generating world…' : `Begin experiment with ${total} agent${total === 1 ? '' : 's'}`}</button></div>
     </div>

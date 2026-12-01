@@ -3,6 +3,7 @@ import { store, useStore } from '../store';
 import { api } from '../net';
 import { fmtTick } from './EventFeed';
 import { startReplay } from './WorldWidgets';
+import { PhoneAccess } from './Connections';
 
 export function Experiments() {
   const [list, setList] = useState<any[]>([]);
@@ -35,6 +36,7 @@ export function Experiments() {
           </div>
         </div>
       )}
+      <PhoneAccess />
       <div className="box">
         <h2>Saved experiments</h2>
         {!list.length && <div className="empty">No experiments yet. Start one with “＋ New”.</div>}

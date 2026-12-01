@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './boot';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -8,7 +8,12 @@ import { ExperimentConfigSchema, PRESETS, totalAgents, type ExperimentConfig } f
 import type { ServerMessage } from '../shared/protocol';
 import { Experiment, listExperiments, loadConfig, newExperimentId, branchExperiment, SPEEDS } from './experiment';
 import { ExperimentDB, EXPERIMENTS_DIR } from './persist/db';
-import { describeProviders, getProviders } from './ai/registry';
+import { describeProviders, getProviders, resetProviders, keyVarFor } from './ai/registry';
+import os from 'node:os';
+import { exec } from 'node:child_process';
+import { APP_HOME, IS_SEA } from './paths';
+import { saveSettings } from './settings';
+import { serveUi, uiAvailable } from './static';
 import { scrubSecrets } from './ai/providers/base';
 import { priceFor } from './ai/pricing';
 import * as V from './views';
@@ -16,7 +21,8 @@ import { exportCsv, exportJson } from './analytics/export';
 import { itemValue } from '../shared/catalog';
 
 const PORT = Number(process.env.P100_PORT ?? 8100);
-const HOST = process.env.P100_HOST ?? '127.0.0.1';
+let HOST = process.env.P100_HOST ?? '127.0.0.1';
+const VERSION = '1.1.0';
 
 let current: Experiment | null = null;
 const clients = new Set<WebSocket>();
@@ -75,6 +81,54 @@ api.post('/providers/test', wrap(async (req) => {
     return { ok: false, latencyMs: Date.now() - t0, error: scrubSecrets(String(e?.message ?? e)) };
   }
 }));
+/** Settings that touch secrets or the network may only be changed from this computer itself. */
+const isLocal = (req: express.Request) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
+const needLocal = (req: express.Request) => { if (!isLocal(req)) throw new Error('For safety, keys and network settings can only be changed on the computer running Project 100.'); };
+
+function lanUrls(): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(os.networkInterfaces())) for (const n of list ?? []) {
+    if (n.family === 'IPv4' && !n.internal) out.push(`http://${n.address}:${PORT}`);
+  }
+  return out;
+}
+
+api.get('/system', wrap((req) => ({
+  version: VERSION, packaged: IS_SEA, dataDir: APP_HOME, canAdmin: isLocal(req),
+  allowLan: HOST === '0.0.0.0', lanUrls: HOST === '0.0.0.0' ? lanUrls() : [], port: PORT,
+})));
+
+api.post('/settings/provider', wrap((req) => {
+  needLocal(req);
+  const { provider, key, baseUrl, models } = req.body ?? {};
+  const keyVar = keyVarFor(String(provider));
+  if (!keyVar) throw new Error('Unknown provider.');
+  const values: Record<string, string | null> = {};
+  if (key !== undefined) values[keyVar] = key ? String(key) : null;
+  if (provider === 'local') {
+    if (baseUrl !== undefined) values.LOCAL_LLM_BASE_URL = baseUrl ? String(baseUrl) : null;
+    if (models !== undefined) values.LOCAL_LLM_MODELS = models ? String(models) : null;
+  }
+  saveSettings(values);
+  resetProviders();
+  if (current) current.cognition.resetProviders();
+  return describeProviders();
+}));
+
+api.post('/settings/network', wrap((req) => {
+  needLocal(req);
+  const allow = !!req.body?.allowLan;
+  saveSettings({ P100_HOST: allow ? '0.0.0.0' : '127.0.0.1' });
+  HOST = allow ? '0.0.0.0' : '127.0.0.1';
+  // re-bind the listening socket; open pages reconnect automatically
+  setTimeout(() => {
+    server.close();
+    server.closeAllConnections?.();
+    server.listen(PORT, HOST);
+  }, 200);
+  return { allowLan: allow, lanUrls: allow ? lanUrls() : [] };
+}));
+
 api.get('/presets', wrap(() => PRESETS.map((p) => ({ id: p.id, title: p.title, summary: p.summary, config: p.build() }))));
 api.get('/pricing', wrap((req) => priceFor(String(req.query.provider ?? ''), String(req.query.model ?? ''))));
 api.get('/experiments', wrap(() => listExperiments()));
@@ -219,11 +273,7 @@ api.get('/export/:id/:table.csv', wrap((req, res) => {
 }));
 
 app.use('/api', api);
-const dist = path.resolve(process.cwd(), 'dist');
-if (fs.existsSync(dist)) {
-  app.use(express.static(dist));
-  app.get(/^(?!\/api|\/ws).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
-}
+serveUi(app, express.static);
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
@@ -234,13 +284,36 @@ wss.on('connection', (ws) => {
   ws.on('error', () => clients.delete(ws));
 });
 
-server.listen(PORT, HOST, () => {
-  const configured = describeProviders().filter((p) => p.configured).map((p) => p.label);
-  console.log(`\n  PROJECT 100 — simulation server`);
-  console.log(`  Observer:  http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}${fs.existsSync(dist) ? '' : '   (client not built: run "npm run dev" and open http://localhost:5173)'}`);
-  console.log(`  Providers configured: ${configured.length ? configured.join(', ') : 'none (mock and traditional AI only — see .env.example)'}`);
-  console.log(`  Data directory: ${EXPERIMENTS_DIR}\n`);
+server.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code === 'EADDRINUSE') {
+    console.log(`\n  Project 100 already seems to be running on port ${PORT}. Opening it in your browser.\n`);
+    openBrowser(`http://localhost:${PORT}`);
+    setTimeout(() => process.exit(0), 1500);
+    return;
+  }
+  console.error(e);
 });
+
+let announced = false;
+server.on('listening', () => {
+  if (announced) { console.log(`  Network setting changed: listening on ${HOST}:${PORT}`); return; }
+  announced = true;
+  const configured = describeProviders().filter((p) => p.configured).map((p) => p.label);
+  const url = `http://localhost:${PORT}`;
+  console.log(`\n  PROJECT 100 — simulation server ${VERSION}`);
+  console.log(`  Observer:  ${url}${uiAvailable() ? '' : '   (client not built: run "npm run dev" and open http://localhost:5173)'}`);
+  if (HOST === '0.0.0.0') for (const u of lanUrls()) console.log(`  On your phone (same Wi-Fi): ${u}`);
+  console.log(`  AI providers with keys: ${configured.length ? configured.join(', ') : 'none yet (add keys on the setup screen)'}`);
+  console.log(`  Data folder: ${APP_HOME}`);
+  console.log(`  Keep this window open while experiments run. Closing it saves and stops the simulation.\n`);
+  if (IS_SEA || process.env.P100_OPEN === '1') openBrowser(url);
+});
+server.listen(PORT, HOST);
+
+function openBrowser(url: string) {
+  const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
+  exec(cmd, () => { /* ignore: the URL is also printed */ });
+}
 
 function shutdown() {
   console.log('\nSaving and shutting down…');
@@ -249,3 +322,5 @@ function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// Windows sends SIGHUP when the console window is closed.
+process.on('SIGHUP', shutdown);

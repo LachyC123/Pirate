@@ -12,6 +12,8 @@ import { Analytics } from './ui/Analytics';
 import { WorldPanel } from './ui/WorldPanel';
 import { OverlayPanel, Minimap, ReplayBar } from './ui/WorldWidgets';
 import { setSound, soundOn } from './audio';
+import { useIsMobile } from './ui/useMobile';
+import { MobileObserve, MobileTopBar } from './ui/Mobile';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 
@@ -101,10 +103,11 @@ function Observe() {
 export function App() {
   const view = useStore((s) => s.view);
   const exp = useStore((s) => s.experimentId);
+  const mobile = useIsMobile();
   return (
-    <div className="app">
-      <TopBar />
-      {view === 'observe' && exp && <Observe />}
+    <div className={`app ${mobile ? 'mobile' : ''}`}>
+      {mobile ? <MobileTopBar /> : <TopBar />}
+      {view === 'observe' && exp && (mobile ? <MobileObserve /> : <Observe />)}
       {view === 'observe' && !exp && <div className="loading">Connecting to the simulation server…</div>}
       {view === 'setup' && <Setup />}
       {view === 'experiments' && <Experiments />}

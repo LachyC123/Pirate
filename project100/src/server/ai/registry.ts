@@ -18,8 +18,21 @@ export function getProviders(): Record<ProviderId, Provider> {
   return providers;
 }
 
+/** Rebuilds provider clients after keys or endpoints change. */
+export function resetProviders() { providers = null; }
+
 /** Observer-safe description: never includes keys. */
 export function describeProviders() {
   const p = getProviders();
-  return Object.values(p).map((x) => ({ id: x.id, label: x.label, configured: x.configured(), models: x.defaultModels }));
+  return Object.values(p).map((x) => ({ id: x.id, label: x.label, configured: x.configured(), models: x.defaultModels, keyHint: keyHint(x.id) }));
+}
+
+const KEY_VARS: Record<string, string> = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY', local: 'LOCAL_LLM_API_KEY' };
+export function keyVarFor(provider: string): string | undefined { return KEY_VARS[provider]; }
+
+/** Only the last four characters, so the observer can tell which key is in use without exposing it. */
+function keyHint(provider: string): string | null {
+  const v = process.env[KEY_VARS[provider] ?? ''];
+  if (provider === 'local') return process.env.LOCAL_LLM_BASE_URL ?? null;
+  return v && v.length > 8 ? `…${v.slice(-4)}` : null;
 }

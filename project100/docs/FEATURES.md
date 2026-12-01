@@ -43,6 +43,11 @@
 - Event feed, searchable history archive by person/faction/category, analytics (model comparison, time series, causes of death, production and consumption, inequality, spend, provider health), JSON/CSV exports.
 - Save (manual, autosave, shutdown), load, snapshots, branches from older snapshots, rerun a seed, end experiment, replay from recorded frames without API calls.
 - Sandbox interventions recorded in history and analytics. Optional synthesised sound.
+- Phone layout (full-screen map, pinch zoom, tap to select, bottom tabs and slide-up panels) and a one-click switch to let phones on the same Wi-Fi watch.
+
+**Packaging**
+- Single-file Windows app (`Project100.exe`, built with Node's single-executable support around the official, checksum-verified Node.js runtime) with the UI embedded; settings in `%LOCALAPPDATA%\\Project100`; opens the browser automatically; detects an already-running copy.
+- API keys entered in the browser are saved to the local settings file. Only the computer running the app can enter or change them; other devices can watch and use the controls.
 
 ## Known limitations
 
@@ -56,5 +61,6 @@
 - **Replay** shows agent positions, structure states (hourly) and events, but not animals, speech bubbles or resource depletion over time.
 - **Temperature** is modelled as night and storm exposure mitigated by fire and shelter; there are no seasons.
 - **Memory retrieval** is lexical and relational (no embeddings), to avoid extra API costs.
-- **One experiment runs at a time** per server. The server has no authentication and binds to localhost by default.
+- **One experiment runs at a time** per server. The server has no authentication and binds to localhost by default; enabling phone viewing exposes it (without keys) to the local network.
+- **The Windows executable is unsigned**, so Windows SmartScreen warns on first launch and some antivirus tools may be cautious. It was built and inspected on Linux and the identical Linux build was run end to end, but it has not been launched on real Windows by the developer.
 - **Prompt caching** is explicit for Claude. OpenAI and Gemini rely on their automatic caching where available.

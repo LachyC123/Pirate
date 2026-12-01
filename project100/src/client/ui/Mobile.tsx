@@ -1,0 +1,125 @@
+import { useEffect, useRef, useState } from 'react';
+import { store, useStore, type View } from '../store';
+import { control } from '../net';
+import { PhaserView } from './PhaserView';
+import { AgentList, controllerBadge } from './AgentList';
+import { Inspector } from './Inspector';
+import { EventFeed } from './EventFeed';
+import { WorldPanel } from './WorldPanel';
+import { OverlayPanel, ReplayBar } from './WorldWidgets';
+import { portraitUrl } from './portrait';
+import { setSound, soundOn } from '../audio';
+
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
+
+/** Compact top bar for phones: time, population, pause/speed, and a menu for everything else. */
+export function MobileTopBar() {
+  const stats = useStore((s) => s.stats);
+  const view = useStore((s) => s.view);
+  const exp = useStore((s) => s.experimentId);
+  const connected = useStore((s) => s.connected);
+  const [menu, setMenu] = useState(false);
+  const [sound, setSnd] = useState(soundOn);
+  const go = (v: View) => { store.set({ view: v }); setMenu(false); };
+  return (
+    <div className="topbar m-top">
+      <div className="brand">P100</div>
+      {stats && exp ? (
+        <>
+          <div className="m-clock">
+            <div className="clock">{stats.timeLabel.replace('Day ', 'D')}</div>
+            <div className="dim" style={{ fontSize: 11 }}>{stats.alive} alive · {stats.dead} dead · {stats.factions} groups{stats.api.requests > 0 ? ` · $${stats.api.costUsd.toFixed(2)}` : ''}</div>
+          </div>
+          <span className="spacer" />
+          <button className={`btn ${stats.running ? '' : 'primary'}`} disabled={!!stats.ended} onClick={() => control(stats.running ? 'pause' : 'resume')}>{stats.running ? '❚❚' : '▶'}</button>
+          <select className="input m-speed" value={stats.speed} onChange={(e) => control('speed', Number(e.target.value))}>{SPEEDS.map((sp) => <option key={sp} value={sp}>{sp}×</option>)}</select>
+        </>
+      ) : <span className="spacer" />}
+      {!connected && <span className="dot" style={{ background: 'var(--bad)' }} title="Disconnected" />}
+      <button className="btn" onClick={() => setMenu(!menu)} aria-label="Menu">☰</button>
+      {menu && (
+        <div className="m-menu" onClick={() => setMenu(false)}>
+          <div className="m-menu-panel" onClick={(e) => e.stopPropagation()}>
+            {exp && <button className={`btn ${view === 'observe' ? 'active' : ''}`} onClick={() => go('observe')}>🗺 World</button>}
+            {exp && <button className={`btn ${view === 'history' ? 'active' : ''}`} onClick={() => go('history')}>📜 History</button>}
+            {exp && <button className={`btn ${view === 'analytics' ? 'active' : ''}`} onClick={() => go('analytics')}>📊 Analytics</button>}
+            <button className={`btn ${view === 'experiments' ? 'active' : ''}`} onClick={() => go('experiments')}>🗂 Experiments</button>
+            <button className={`btn ${view === 'setup' ? 'active' : ''}`} onClick={() => go('setup')}>＋ New experiment</button>
+            {exp && <button className="btn" onClick={() => { void control('save'); setMenu(false); }}>💾 Save snapshot</button>}
+            <button className="btn" onClick={() => { setSound(!sound); setSnd(!sound); }}>{sound ? '🔊 Sound on' : '🔈 Sound off'}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Sheet = null | 'people' | 'events' | 'groups' | 'layers' | 'agent';
+
+/** Phone layout of the observer: full-screen world, bottom tabs, slide-up sheets. */
+export function MobileObserve() {
+  const selected = useStore((s) => s.selected);
+  const summary = useStore((s) => (s.selected ? s.agentMap.get(s.selected) : undefined));
+  const follow = useStore((s) => s.follow);
+  const stats = useStore((s) => s.stats);
+  const world = useStore((s) => s.world);
+  const replay = useStore((s) => s.replay);
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const prevSel = useRef(selected);
+  // picking someone from a list returns to the map with them selected and followed
+  useEffect(() => {
+    if (selected && selected !== prevSel.current && (sheet === 'people' || sheet === 'events' || sheet === 'groups')) { setSheet(null); store.set({ follow: true }); }
+    if (!selected && sheet === 'agent') setSheet(null);
+    prevSel.current = selected;
+  }, [selected]);
+  const tab = (id: Exclude<Sheet, null | 'agent'>, icon: string, label: string) => (
+    <button className={`m-tab ${sheet === id ? 'on' : ''}`} onClick={() => setSheet(sheet === id ? null : id)}><span>{icon}</span>{label}</button>
+  );
+  return (
+    <div className="m-observe">
+      <div className="world m-world">
+        <PhaserView />
+        {!world && <div className="loading" style={{ position: 'absolute', inset: 0 }}>Generating world…</div>}
+        {stats?.pausedReason && <div className="banner m-banner">{stats.pausedReason}</div>}
+        {!stats?.pausedReason && stats && !stats.running && !stats.ended && !replay?.active && <div className="banner info m-banner">Paused — tap ▶ to run</div>}
+        <ReplayBar />
+        {summary && sheet !== 'agent' && (
+          <div className="m-card" onClick={() => setSheet('agent')}>
+            <img src={portraitUrl(summary.appearance, 44)} alt="" />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><b>{summary.name}</b>{controllerBadge(summary)}{summary.isLeader && '👑'}</div>
+              <div className="dim m-ellipsis">{summary.action}</div>
+              {summary.thought && <div className="m-ellipsis" style={{ fontStyle: 'italic', color: '#ddd8ff', fontSize: 12 }}>“{summary.thought}”</div>}
+            </div>
+            <div style={{ display: 'grid', gap: 6 }}>
+              <button className={`btn sm ${follow ? 'active' : ''}`} onClick={(e) => { e.stopPropagation(); store.set({ follow: !follow }); }}>{follow ? '◉' : '○'}</button>
+              <button className="btn sm" onClick={(e) => { e.stopPropagation(); store.set({ selected: null, follow: false }); }}>✕</button>
+            </div>
+          </div>
+        )}
+      </div>
+      {sheet && (
+        <div className="m-sheet">
+          <div className="m-sheet-head">
+            <span className="m-grip" />
+            <button className="btn sm ghost" onClick={() => setSheet(null)}>Close ✕</button>
+          </div>
+          <div className="m-sheet-body">
+            {sheet === 'people' && <AgentList />}
+            {sheet === 'events' && <EventFeed fill />}
+            {sheet === 'groups' && <WorldPanel />}
+            {sheet === 'layers' && <div className="m-layers"><OverlayPanel /><div className="dim" style={{ padding: 12, fontSize: 12 }}>Drag with one finger to pan, pinch to zoom, tap a survivor to select them.</div></div>}
+            {sheet === 'agent' && selected && <Inspector id={selected} />}
+          </div>
+        </div>
+      )}
+      <nav className="m-tabs">
+        <button className={`m-tab ${!sheet ? 'on' : ''}`} onClick={() => setSheet(null)}><span>🗺</span>Map</button>
+        {tab('people', '👥', 'People')}
+        {tab('events', '📜', 'Events')}
+        {tab('groups', '⚑', 'Groups')}
+        {tab('layers', '◫', 'Layers')}
+      </nav>
+    </div>
+  );
+}

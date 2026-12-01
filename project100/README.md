@@ -17,20 +17,32 @@ Nothing is scripted. The world supplies terrain, resources, needs, physical acti
 
 ## Quick start
 
-**Requirements:** [Node.js](https://nodejs.org/) **22.13 or newer** (it provides the built-in SQLite used for persistence, so there are no native modules to compile). Works on Windows, macOS and Linux.
+### Easiest (Windows): one file
+
+1. Download **`Project100.exe`** from the repository's **Releases** page.
+2. Double-click it. If Windows says "Windows protected your PC", click **More info → Run anyway** (the app is not signed with a paid certificate).
+3. Your browser opens at **http://localhost:8100**. Keep the black window open while it runs; closing it saves and stops the simulation.
+4. On the setup screen, paste an API key under **1 · Connect an AI**, press **Test** next to a model, and press **Begin** — or pick **Offline demo (mock AI)** to try it free with no key.
+
+Settings, keys and experiments are stored in `%LOCALAPPDATA%\Project100` (shown on the setup screen). No installation, no Node.js needed.
+
+### Watch on your phone
+
+On the setup or Experiments page, click **Allow phones on my Wi-Fi to watch**, then open the address it shows on your phone (same Wi-Fi). The interface switches to a phone layout: full-screen map, pinch to zoom, tap a survivor, and People / Events / Groups / Layers tabs. Windows may ask about the firewall: allow **Private networks**. There is no password, so turn it off on public Wi-Fi; keys can never be viewed or changed from another device.
+
+### From source (any OS)
+
+Requires [Node.js](https://nodejs.org/) **22.13 or newer**.
 
 ```bash
 cd project100
 npm install
-cp .env.example .env        # then add at least one API key (or skip it and use the offline demo)
-npm start                   # builds the observer UI, starts the server
+npm start                   # builds the observer UI, starts the server at http://localhost:8100
 ```
 
-Open **http://localhost:8100**.
+**Windows:** double-click `start.bat`. **Development:** `npm run dev`, then open http://localhost:5173. **Build the single-file app yourself:** `npm run build:exe` (Windows) or `npm run build:exe:linux`; output in `dist-app/`.
 
-**Windows:** double-click `start.bat` (or run `./start.ps1`). It installs dependencies on first run, creates `.env` from the template, builds the interface, opens your browser and starts the server.
-
-**Development (hot reload):** `npm run dev`, then open http://localhost:5173.
+Keys can be pasted on the setup screen or put in `.env` (see `.env.example`).
 
 ### No API key yet?
 
@@ -40,7 +52,7 @@ Choose the **Offline demo (mock AI)** preset. It runs 25 agents on the determini
 
 ## API providers
 
-Configure keys in `.env` (server only; see `.env.example`):
+Paste keys on the setup screen (from the computer running the app), or put them in `.env` (see `.env.example`). Either way they are stored only on that computer:
 
 | Provider | Variable | Notes |
 |---|---|---|
