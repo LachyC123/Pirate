@@ -4,6 +4,7 @@
  */
 import type { ArtModule } from './contract';
 import { drawCharacterSheet, drawPortrait } from './characters';
+import { drawArmorSheet } from './armor';
 import { drawHeldItem, drawItemIcon, drawContainer } from './items';
 import { drawAnimalSheet } from './animals';
 import { drawNode } from './nodes';
@@ -12,6 +13,7 @@ import { renderTerrainChunk, drawWaterGlint } from './terrain';
 
 export const art: ArtModule = {
   drawCharacterSheet,
+  drawArmorSheet,
   drawPortrait,
   drawHeldItem,
   drawAnimalSheet,
@@ -23,4 +25,5 @@ export const art: ArtModule = {
   drawWaterGlint,
 };
 
+export { drawArmorSheet };
 export default art;

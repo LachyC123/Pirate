@@ -12,14 +12,36 @@ import {
   CLOTH, type Ramp3,
 } from './palette';
 
-interface Look {
+/**
+ * Body-part tags. The armour overlay (armor.ts) draws the figure into a tagging sprite buffer; these
+ * hooks record which part produced each visible pixel and where the torso/head sit in each frame,
+ * so the overlay lines up exactly. They are no-ops for a plain Spr.
+ */
+export const TG = { NONE: 0, LEG: 1, TORSO: 2, BELT: 3, ARM: 4, HAND: 5, HEAD: 6, HAIR: 7, CAP: 8, SCARF: 9, PACK: 10, OTHER: 11 } as const;
+
+/** Frame geometry recorded while drawing (side view is always the left-facing profile). */
+export interface FigGeo {
+  view: 'front' | 'back' | 'side';
+  /** torso columns (front: cx-hw .. cx+hw-1; side: tl .. tr) */
+  x0: number; x1: number;
+  /** torso top row; belt at ty+6, hips at ty+7 */
+  ty: number;
+  /** head box origin: head rows hy .. hy+9, columns hx .. hx+9 */
+  hx: number; hy: number;
+}
+
+interface Taggable { tag?: number; geo?: FigGeo | null }
+function tg(s: Spr, t: number) { const x = s as Spr & Taggable; if (x.tag !== undefined) x.tag = t; }
+function setGeo(s: Spr, g: FigGeo) { const x = s as Spr & Taggable; if (x.geo !== undefined) x.geo = g; }
+
+export interface Look {
   K: Ramp3; H: Ramp3; style: number; S: Ramp3; P: Ramp3; build: number; acc: number;
   cap: Ramp3; scarf: Ramp3; tie: string; seed: number;
 }
 
 const wrap = (v: number, n: number) => ((Math.floor(Number(v) || 0) % n) + n) % n;
 
-function look(a: Appearance): Look {
+export function look(a: Appearance): Look {
   const skin = wrap(a.skin, SKIN.length), hair = wrap(a.hair, HAIR.length);
   const shirt = wrap(a.shirt, SHIRT.length), pants = wrap(a.pants, PANTS.length);
   return {
@@ -31,7 +53,7 @@ function look(a: Appearance): Look {
   };
 }
 
-type Eyes = 'open' | 'closed' | 'x';
+export type Eyes = 'open' | 'closed' | 'x';
 
 // ------------------------------------------------------------------ hair masks
 
@@ -313,7 +335,7 @@ function scarf(s: Spr, L: Look, view: 'front' | 'side' | 'back', x0: number, x1:
 
 type ArmF = 'down' | 'long' | 'short' | 'up' | 'fwd' | 'strike';
 
-function drawFront(s: Spr, L: Look, f: number, back: boolean, eyes: Eyes, extraDy = 0) {
+export function drawFront(s: Spr, L: Look, f: number, back: boolean, eyes: Eyes, extraDy = 0) {
   const cx = 12, hw = [3, 4, 5][L.build];
   let dy = extraDy, liftL = 0, liftR = 0;
   let aL: ArmF = 'down', aR: ArmF = 'down';
@@ -327,6 +349,8 @@ function drawFront(s: Spr, L: Look, f: number, back: boolean, eyes: Eyes, extraD
   }
   const S = L.S, P = L.P, K = L.K;
   const ty = 14 + dy, hy = 4 + dy, hx = 7;
+  setGeo(s, { view: back ? 'back' : 'front', x0: cx - hw, x1: cx + hw - 1, ty, hx, hy });
+  tg(s, TG.LEG);
   // --- legs
   const lw = hw === 5 ? 3 : 2;
   const lx = cx - 1 - lw, rx = cx + 1;
@@ -347,12 +371,15 @@ function drawFront(s: Spr, L: Look, f: number, back: boolean, eyes: Eyes, extraD
   }
   // --- arms behind body (none in front view)
   // --- torso
+  tg(s, TG.TORSO);
   const x0 = cx - hw, x1 = cx + hw - 1;
   s.hl(x0 + 1, x1 - 1, ty, S.base);
   for (let y = ty + 1; y < ty + 6; y++) { s.hl(x0, x1, y, S.base); s.p(x0, y, S.hi); s.p(x1, y, S.sh); }
   s.hl(x0 + 1, x1 - 1, ty + 5, S.sh);
   s.p(x0, ty + 5, S.base);
+  tg(s, TG.BELT);
   s.hl(x0, x1, ty + 6, BELT);
+  tg(s, TG.TORSO);
   if (!back) {
     s.p(cx - 1, ty + 6, BUCKLE);
     s.hl(cx - 1, cx, ty, K.sh); s.p(cx - 1, ty + 1, K.base); s.p(cx, ty + 1, K.sh);
@@ -363,6 +390,7 @@ function drawFront(s: Spr, L: Look, f: number, back: boolean, eyes: Eyes, extraD
   }
   // --- arms (except raised ones)
   const arm = (side: -1 | 1, pose: ArmF) => {
+    tg(s, TG.ARM);
     const ax = side < 0 ? x0 - 2 : x1 + 1;
     const outer = side < 0 ? ax : ax + 1, inner = side < 0 ? ax + 1 : ax;
     const sOut = side < 0 ? S.hi : S.sh;
@@ -400,6 +428,7 @@ function drawFront(s: Spr, L: Look, f: number, back: boolean, eyes: Eyes, extraD
   if (aL !== 'up') arm(-1, aL);
   if (aR !== 'up') arm(1, aR);
   // backpack
+  tg(s, TG.PACK);
   if (L.acc === 3) {
     if (back) {
       const px0 = cx - 4, px1 = cx + 3;
@@ -416,10 +445,15 @@ function drawFront(s: Spr, L: Look, f: number, back: boolean, eyes: Eyes, extraD
     }
   }
   // --- head + hair
+  tg(s, TG.HAIR);
   if (!back) ponytailBehindFront(s, L, hx, hy);
+  tg(s, TG.HEAD);
   headFront(s, L, hx, hy, eyes, back);
+  tg(s, TG.HAIR);
   if (back) hairBack(s, L, hx, hy); else hairFront(s, L, hx, hy);
+  tg(s, TG.CAP);
   if (L.acc === 1) capFront(s, L, hx, hy, back);
+  tg(s, TG.SCARF);
   if (L.acc === 2) scarf(s, L, back ? 'back' : 'front', x0 + 1, x1 - 1, ty - 1);
   if (aL === 'up') arm(-1, 'up');
   if (aR === 'up') arm(1, 'up');
@@ -428,7 +462,7 @@ function drawFront(s: Spr, L: Look, f: number, back: boolean, eyes: Eyes, extraD
 type ArmS = 'down' | 'fwd' | 'back' | 'upback' | 'downfwd' | 'windup' | 'punch';
 
 /** Left-facing profile. */
-function drawSide(s: Spr, L: Look, f: number, eyes: Eyes) {
+export function drawSide(s: Spr, L: Look, f: number, eyes: Eyes) {
   let dx = 0, dy = 0;
   const front = { fx: 0, lift: 0 }, rear = { fx: 0, lift: 0 };
   let near: ArmS = 'down';
@@ -445,7 +479,9 @@ function drawSide(s: Spr, L: Look, f: number, eyes: Eyes) {
   const ty = 14 + dy, hy = 4 + dy, hx = 6 + dx;
   const tl = [10, 9, 8][L.build] + dx, tr = [14, 14, 15][L.build] + dx;
   const sx = 11 + dx;
+  setGeo(s, { view: 'side', x0: tl, x1: tr, ty, hx, hy });
   const armS = (pose: ArmS, dark: boolean) => {
+    tg(s, TG.ARM);
     const sb = dark ? S.sh : S.base, sh2 = dark ? S.deep : S.sh, kb = dark ? K.sh : K.base, ks = dark ? K.deep : K.sh;
     const ox = dark ? 1 : 0;
     const x = sx + ox;
@@ -467,6 +503,7 @@ function drawSide(s: Spr, L: Look, f: number, eyes: Eyes) {
   // far arm
   if (far) armS(far, true);
   // backpack behind
+  tg(s, TG.PACK);
   if (L.acc === 3) {
     const bx = tr + 1;
     s.r(bx, ty - 1, 3, 8, PACK.base); s.vl(bx + 2, ty - 1, ty + 6, PACK.sh); s.hl(bx, bx + 2, ty + 6, PACK.sh);
@@ -474,6 +511,7 @@ function drawSide(s: Spr, L: Look, f: number, eyes: Eyes) {
     s.hl(bx - 1, bx + 2, ty - 3, BEDROLL.base); s.hl(bx - 1, bx + 2, ty - 2, BEDROLL.sh); s.p(bx - 1, ty - 3, BEDROLL.hi);
   }
   // legs
+  tg(s, TG.LEG);
   const hipY = 21 + dy;
   const leg = (x0: number, fx: number, lift: number, dark: boolean) => {
     const pb = dark ? P.sh : P.base, ph = dark ? P.sh : P.hi, ps = dark ? P.deep : P.sh;
@@ -495,19 +533,27 @@ function drawSide(s: Spr, L: Look, f: number, eyes: Eyes) {
   leg(10, front.fx, front.lift, false);
   s.hl(tl + 1, tr, hipY, P.base);
   // torso
+  tg(s, TG.TORSO);
   s.hl(tl + 1, tr - 1, ty, S.base);
   for (let y = ty + 1; y < ty + 6; y++) { s.hl(tl, tr, y, S.base); s.p(tl, y, S.hi); s.p(tr, y, S.sh); }
   s.hl(tl + 1, tr - 1, ty + 5, S.sh); s.p(tl, ty + 5, S.base);
+  tg(s, TG.BELT);
   s.hl(tl, tr, ty + 6, BELT);
+  tg(s, TG.TORSO);
   s.p(tl + 1, ty, K.sh); s.p(tl + 2, ty, K.sh);
+  tg(s, TG.PACK);
   if (L.acc === 3) { s.p(tr - 1, ty, PACK_STRAP); s.p(tr - 2, ty + 1, PACK_STRAP); s.p(tr - 2, ty + 2, PACK_STRAP); }
   // near arm (raised poses drawn after the head)
   const raised = near === 'upback' || near === 'windup';
   if (!raised) armS(near, false);
   // head
+  tg(s, TG.HEAD);
   headSide(s, L, hx, hy, eyes);
+  tg(s, TG.HAIR);
   hairSide(s, L, hx, hy);
+  tg(s, TG.CAP);
   if (L.acc === 1) capSide(s, L, hx, hy);
+  tg(s, TG.SCARF);
   if (L.acc === 2) scarf(s, L, 'side', tl + 1, tr - 1, ty - 1);
   if (raised) armS(near, false);
 }
@@ -525,8 +571,20 @@ function figure(L: Look, row: number, col: number): Spr {
   return s;
 }
 
-function lying(L: Look, dead: boolean): Spr {
-  const up = new Spr(CHAR_W, CHAR_H);
+/** Optional extra layer (armour) drawn on the same upright pose and rotated/placed identically. */
+export interface LyingLayer {
+  /** Buffer the upright body is drawn into (a tagging buffer). */
+  make(): Spr;
+  /** Paint the layer for the upright body (same size, transparent elsewhere). */
+  paint(up: Spr): Spr;
+  /** Final touch once both are placed in the frame (body is outlined, without shadow). */
+  finish(layer: Spr, body: Spr): Spr;
+}
+
+/** Lying-down frame (sleep / dead). With `layer`, returns that layer's frame instead of the body. */
+export function lying(L: Look, dead: boolean, layer?: LyingLayer): Spr {
+  const up = layer ? layer.make() : new Spr(CHAR_W, CHAR_H);
+  tg(up, TG.OTHER);
   if (!dead) {
     // pillow under the head (drawn upright, rotated with the body)
     up.r(5, 5, 14, 6, CLOTH.base); up.hl(5, 18, 5, CLOTH.hi); up.hl(5, 18, 10, CLOTH.sh); up.vl(18, 5, 10, CLOTH.sh);
@@ -534,6 +592,7 @@ function lying(L: Look, dead: boolean): Spr {
   drawFront(up, L, 0, false, dead ? 'x' : 'closed', dead ? 2 : 3);
   if (!dead) {
     // blanket from the chest down, a little lump for the feet
+    tg(up, TG.OTHER);
     const B = BLANKET;
     up.r(5, 17, 14, 9, B.base);
     up.hl(5, 18, 17, B.hi); up.vl(5, 18, 25, B.hi); up.vl(18, 18, 25, B.sh); up.hl(5, 18, 25, B.sh);
@@ -541,6 +600,7 @@ function lying(L: Look, dead: boolean): Spr {
     up.hl(6, 17, 21, L.S.base); up.hl(6, 17, 22, L.S.sh);
     up.p(9, 24, B.sh); up.p(14, 24, B.sh); up.p(11, 20, B.sh);
   }
+  const extra = layer ? layer.paint(up) : null;
   const rot = up.rotCCW();
   if (dead) rot.greyed(0.82);
   const bb = rot.bbox();
@@ -548,6 +608,16 @@ function lying(L: Look, dead: boolean): Spr {
   const bw = bb.x1 - bb.x0 + 1;
   const ox = Math.round((CHAR_W - bw) / 2) - bb.x0;
   const oy = 24 - bb.y1;
+  if (layer && extra) {
+    const body = new Spr(CHAR_W, CHAR_H);
+    body.blit(rot, ox, oy);
+    body.outline(0.8);
+    const er = extra.rotCCW();
+    if (dead) er.greyed(0.82);
+    const lay = new Spr(CHAR_W, CHAR_H);
+    lay.blit(er, ox, oy);
+    return layer.finish(lay, body);
+  }
   if (dead) shadow(out, 12, 23, 10, 2.2, 0.3);
   else shadow(out, 12, 24, 10.5, 1.8, 0.22);
   const body = new Spr(CHAR_W, CHAR_H);

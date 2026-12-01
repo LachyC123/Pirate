@@ -18,6 +18,10 @@ interface AgentSprite {
   c: Phaser.GameObjects.Container;
   body: Phaser.GameObjects.Image;
   held: Phaser.GameObjects.Image;
+  armor: Phaser.GameObjects.Image;
+  helm: Phaser.GameObjects.Image;
+  armorKey: string;
+  helmKey: string;
   marker: Phaser.GameObjects.Graphics;
   label: Phaser.GameObjects.Text;
   status: Phaser.GameObjects.Text;
@@ -330,7 +334,7 @@ export class WorldScene extends Phaser.Scene {
     const frame = Math.floor(time / 140) % 4;
     for (const rec of this.structSprites.values()) {
       const st = rec.img.getData('struct');
-      if (!st || !((st.type === 'campfire' && st.lit) || (st.type === 'banner' && st.complete))) continue;
+      if (!st || !(((st.type === 'campfire' || st.type === 'furnace') && st.lit) || ((st.type === 'banner' || st.type === 'auto_turret' || st.type === 'engineering_bench') && st.complete))) continue;
       const color = st.group ? store.get().groupMap.get(st.group)?.color : undefined;
       const base = rec.img.getData('baseKey') as string;
       const key = `${base}_${frame}`;
@@ -338,6 +342,18 @@ export class WorldScene extends Phaser.Scene {
       if (rec.img.texture.key !== key) rec.img.setTexture(key);
     }
   }
+
+  /** Armour overlay sheet key, or '' when the art module has no overlay for that item. */
+  private armorSheet(item: string, ap?: any): string {
+    // the overlay is fitted to build, hair style and cap, so cache per appearance
+    const key = `armor_${item}_${ap ? `${ap.build}${ap.hairStyle}${ap.accessory}` : 'x'}`;
+    if (this.textures.exists(key)) return key;
+    if (this.noArmorArt.has(item)) return '';
+    const cnv = art.drawArmorSheet(item, ap) ?? null;
+    if (!cnv) { this.noArmorArt.add(item); return ''; }
+    return this.sheet(key, () => cnv, CHAR_W, CHAR_H, CHAR_COLS, CHAR_ROWS);
+  }
+  private noArmorArt = new Set<string>();
 
   private charSheet(id: string, appearance: any): string {
     const ap = appearance ?? { skin: 1, hair: 1, hairStyle: 0, shirt: 0, pants: 0, build: 1, accessory: 0 };
@@ -362,11 +378,13 @@ export class WorldScene extends Phaser.Scene {
         const sheetKey = this.charSheet(f.id, summary?.appearance);
         const body = this.add.image(0, 0, sheetKey, '0_0').setOrigin(0.5, (CHAR_H - 2) / CHAR_H);
         const held = this.add.image(0, 0, '__DEFAULT').setVisible(false);
+        const armor = this.add.image(0, 0, '__DEFAULT').setOrigin(0.5, (CHAR_H - 2) / CHAR_H).setVisible(false);
+        const helm = this.add.image(0, 0, '__DEFAULT').setOrigin(0.5, (CHAR_H - 2) / CHAR_H).setVisible(false);
         const marker = this.add.graphics();
         const label = this.add.text(0, 0, summary?.name ?? f.id, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '10px', color: '#ffffff', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
         const status = this.add.text(0, 0, '', { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: '#ffe08a', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
-        const c = this.add.container(f.x * TILE, f.y * TILE, [marker, body, held, label, status]);
-        a = { c, body, held, marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
+        const c = this.add.container(f.x * TILE, f.y * TILE, [marker, body, armor, helm, held, label, status]);
+        a = { c, body, held, armor, helm, armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
         this.agentSprites.set(f.id, a);
       }
       a.frame = f;
@@ -384,6 +402,12 @@ export class WorldScene extends Phaser.Scene {
       a.body.setFrame(`${row}_${col}`);
       const bob = anim === 'idle' || anim === 'talk' ? Math.round(Math.sin(t / 420 + a.x) * 0.6) : 0;
       a.body.y = bob;
+      // worn armour: overlay sheets share the body's frame layout
+      for (const [img, item, keyProp] of [[a.armor, f.ar, 'armorKey'], [a.helm, f.hd, 'helmKey']] as const) {
+        const want = item ? this.armorSheet(item, s.agentMap.get(f.id)?.appearance) : '';
+        if (want !== a[keyProp]) { a[keyProp] = want; if (want) img.setTexture(want, `${row}_${col}`).setVisible(true); else img.setVisible(false); }
+        if (want) { img.setFrame(`${row}_${col}`); img.y = bob; }
+      }
       // held item
       const heldItem = anim === 'sleep' ? undefined : f.w;
       const hk = heldItem ? `held_${heldItem}` : '';
@@ -508,6 +532,30 @@ export class WorldScene extends Phaser.Scene {
           this.fxLayer.lineStyle(f.kind === 'bullet' ? 1.5 : 1.2, f.kind === 'bullet' ? 0xfff1a0 : 0xd9c08a, 1);
           this.fxLayer.lineBetween(x - (dx / len) * (f.kind === 'bullet' ? 10 : 6), y - (dy / len) * (f.kind === 'bullet' ? 10 : 6), x, y);
         }
+      } else if ((f.kind === 'throw' || f.kind === 'rocket') && f.x2 !== undefined && f.y2 !== undefined) {
+        const dur = f.kind === 'rocket' ? 260 : 420;
+        const q = Math.min(1, age / dur);
+        if (q < 1) {
+          const x = (f.x + (f.x2 - f.x) * q) * TILE, y0 = (f.y + (f.y2 - f.y) * q) * TILE - 10;
+          const arc = f.kind === 'throw' ? Math.sin(q * Math.PI) * 18 : 0;
+          if (f.kind === 'rocket') {
+            for (let i = 1; i <= 6; i++) {
+              const qq = Math.max(0, q - i * 0.04);
+              this.fxLayer.fillStyle(0xbfbfbf, 0.5 - i * 0.07).fillCircle((f.x + (f.x2 - f.x) * qq) * TILE, (f.y + (f.y2 - f.y) * qq) * TILE - 10, 2 + i * 0.6);
+            }
+            this.fxLayer.fillStyle(0xffb347, 1).fillCircle(x, y0, 2.5);
+          } else {
+            this.fxLayer.fillStyle(0x3a2a1a, 1).fillRect(x - 1.5, y0 - arc - 1.5, 3, 3);
+            this.fxLayer.fillStyle(0xffa640, 0.9).fillRect(x - 0.5, y0 - arc - 3, 1, 2);
+          }
+        }
+      } else if (f.kind === 'fire') {
+        const life = Math.min(1, age / 700);
+        for (let i = 0; i < 14; i++) {
+          const ang = i * 0.9 + f.t * 0.001, rr = (6 + (i % 5) * 5) * (0.6 + life * 0.6);
+          const fx = f.x * TILE + Math.cos(ang) * rr, fy = f.y * TILE + Math.sin(ang) * rr * 0.6 - life * 8 - (i % 3) * 3;
+          this.fxLayer.fillStyle(i % 3 === 0 ? 0xfff0a0 : i % 3 === 1 ? 0xff8a1a : 0xd9401a, 0.9 * (1 - life)).fillRect(fx - 2, fy - 2, 4, 5);
+        }
       } else if (f.kind === 'hit') {
         this.fxLayer.fillStyle(0xff4a3d, 1 - p);
         for (let i = 0; i < 5; i++) {
@@ -561,10 +609,12 @@ export class WorldScene extends Phaser.Scene {
       for (const rec of this.structSprites.values()) {
         const st = rec.img.getData('struct');
         if (st?.type === 'campfire' && st.lit) lights.push([st.x * TILE + 8, st.y * TILE + 8, 95 + Math.sin(this.animClock / 120 + st.x) * 5]);
+        else if (st?.type === 'furnace' && st.lit) lights.push([st.x * TILE + 8, st.y * TILE + 20, 55 + Math.sin(this.animClock / 90 + st.x) * 4]);
         else if (st?.type === 'house' && st.complete && dark > 0.4) lights.push([st.x * TILE + 24, st.y * TILE + 30, 40]);
         else if (st?.type === 'watchtower' && st.complete && dark > 0.4) lights.push([st.x * TILE + 16, st.y * TILE - 8, 50]);
       }
       if (s.selected) { const a = this.agentSprites.get(s.selected); if (a) lights.push([a.x, a.y - 8, 34]); }
+      for (const a of this.agentSprites.values()) if (a.frame.w === 'torch' && a.frame.a !== 'sleep') lights.push([a.x, a.y - 10, 58 + Math.sin(this.animClock / 70 + a.x) * 4]);
       for (const [x, y, r] of lights) {
         const sx = (x - cam.worldView.x) * cam.zoom, sy = (y - cam.worldView.y) * cam.zoom;
         const rr = r * cam.zoom;

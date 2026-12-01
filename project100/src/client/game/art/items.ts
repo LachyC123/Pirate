@@ -4,41 +4,9 @@
  */
 import { Spr, mix, lt } from './px';
 import { WOOD, WOOD_DARK, METAL, RUST, STONE, GOLD, CLOTH, BARK, type Ramp3 } from './palette';
-
-const LEATHER: Ramp3 = { hi: '#c08a5a', base: '#9a643c', sh: '#6e4428', deep: '#4a2c1a' };
-const BLADE: Ramp3 = { hi: '#f0f4f6', base: '#b8c2ca', sh: '#7e8a96', deep: '#525c68' };
-const DARKMETAL: Ramp3 = { hi: '#7a828c', base: '#4e545c', sh: '#363a40', deep: '#22252a' };
-
-/** 2-px thick diagonal going up-right from (x,y), `n` steps. Lit on the upper-left side. */
-function shaft(s: Spr, x: number, y: number, n: number, R: Ramp3) {
-  for (let i = 0; i < n; i++) {
-    s.p(x + i, y - i, R.hi);
-    s.p(x + i + 1, y - i, R.base);
-    s.p(x + i + 1, y - i + 1, R.sh);
-  }
-}
+import { LEATHER, BLADE, DARKMETAL, shaft, GEAR_HELD, GEAR_ICONS, LONG_HELD } from './gear';
 
 // ------------------------------------------------------------------ tools & weapons
-
-function axe(s: Spr) {
-  shaft(s, 2, 14, 9, WOOD);
-  // head: wedge blade on the upper right
-  s.r(8, 3, 4, 4, METAL.base);
-  s.p(8, 3, METAL.hi); s.p(9, 3, METAL.hi); s.p(8, 4, METAL.hi);
-  s.vl(12, 2, 7, BLADE.hi); s.vl(13, 1, 7, BLADE.base); s.p(13, 8, BLADE.sh); s.p(12, 8, METAL.sh);
-  s.p(14, 2, BLADE.hi); s.p(14, 7, BLADE.sh);
-  s.hl(8, 11, 7, METAL.sh);
-  s.p(7, 5, METAL.sh);
-}
-
-function pickaxe(s: Spr) {
-  shaft(s, 2, 14, 9, WOOD);
-  // curved head across the shaft tip
-  const pts: [number, number][] = [[4, 2], [5, 2], [6, 2], [7, 3], [8, 3], [9, 4], [10, 4], [11, 5], [12, 6], [12, 7], [13, 8], [13, 9], [14, 10], [14, 11]];
-  for (const [x, y] of pts) { s.p(x, y, METAL.base); s.p(x, y - 1, METAL.hi); s.p(x, y + 1, METAL.sh); }
-  s.p(3, 2, BLADE.hi); s.p(14, 12, BLADE.sh);
-  s.r(9, 4, 3, 3, METAL.sh); s.p(9, 4, METAL.base);
-}
 
 function hammer(s: Spr) {
   shaft(s, 3, 14, 8, WOOD);
@@ -135,15 +103,23 @@ function hoe(s: Spr) {
   s.r(12, 4, 3, 1, METAL.base); s.r(12, 5, 4, 2, BLADE.base); s.hl(12, 15, 5, BLADE.hi); s.hl(12, 15, 7, BLADE.sh);
 }
 
-const HELD: Record<string, (s: Spr) => void> = {
-  axe, pickaxe, hammer, knife, club, spear, sword, bow, pistol, fishing_rod: fishingRod, hoe,
+// 'axe' / 'pickaxe' are the stone tools; metal_axe / metal_pickaxe the forged ones (gear.ts).
+const HELD: Record<string, (s: Spr, held?: boolean) => void> = {
+  hammer, knife, club, spear, sword, bow, pistol, fishing_rod: fishingRod, hoe,
+  ...GEAR_HELD,
 };
 
+/**
+ * Held sprite. 16x16, or 20x20 for long guns (same centre-to-grip offset: the renderer centres the
+ * canvas on the hand, so both sizes line up).
+ */
 export function drawHeldItem(item: string): HTMLCanvasElement | null {
   const f = HELD[item];
   if (!f) return null;
-  const s = new Spr(16, 16);
-  f(s);
+  const big = LONG_HELD.has(item);
+  const s = new Spr(big ? 20 : 16, big ? 20 : 16);
+  if (big) { s.ox = 2; s.oy = 2; }
+  f(s, true);
   return s.outline(0.8).toCanvas();
 }
 
@@ -159,6 +135,7 @@ function circleish(s: Spr, cx: number, cy: number, r: number, R: Ramp3) {
 }
 
 const ICONS: Record<string, (s: Spr) => void> = {
+  ...GEAR_ICONS,
   berries(s) {
     s.p(7, 2, '#4a7a34'); s.p(8, 3, '#4a7a34'); s.hl(9, 11, 2, '#6aa048'); s.hl(10, 12, 3, '#4a7a34');
     const R: Ramp3 = { hi: '#ff9a9a', base: '#cc3344', sh: '#8a1e30', deep: '#5a1020' };
@@ -341,7 +318,7 @@ export function drawItemIcon(item: string): HTMLCanvasElement {
   const held = HELD[item];
   const ic = ICONS[item];
   if (ic) ic(s);
-  else if (held) held(s);
+  else if (held) held(s, false);
   else unknownIcon(s);
   return s.outline(0.82).toCanvas();
 }

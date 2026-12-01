@@ -3,7 +3,8 @@
  * Every sprite is drawn with the real art module and scaled up with nearest-neighbour.
  */
 import { art } from '../../src/client/game/art';
-import { TILE, CHAR_W, CHAR_H } from '../../src/client/game/art/contract';
+import { TILE, CHAR_W, CHAR_H, CHAR_COLS } from '../../src/client/game/art/contract';
+import { ARMOR_BODY, ARMOR_HEAD } from '../../src/client/game/art/armor';
 import { T, ITEM_IDS, STRUCTURES } from '../../src/shared/catalog';
 import type { Appearance } from '../../src/shared/protocol';
 
@@ -119,7 +120,7 @@ const looks: Appearance[] = [
 {
   const t0 = performance.now();
   const sec = section('nodes', 'Resource nodes: full / partial / empty, variants 0-3 (2x on grass)');
-  for (const k of ['tree', 'pine', 'berry_bush', 'herb', 'rock', 'ore', 'wild_wheat', 'scrap_heap']) {
+  for (const k of ['tree', 'pine', 'berry_bush', 'herb', 'rock', 'ore', 'sulfur_ore', 'hq_ore', 'wild_wheat', 'scrap_heap']) {
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:6px;align-items:flex-end';
     for (const st of ['full', 'partial', 'empty'] as const) {
@@ -127,7 +128,7 @@ const looks: Appearance[] = [
       for (const v of vs) {
         const c = art.drawNode(k, st, v);
         const wT = Math.max(2, Math.ceil(c.width / TILE) + 1), hT = Math.max(2, Math.ceil(c.height / TILE) + 1);
-        labelled(row, onGround(c, wT, hT, 2, k === 'rock' || k === 'ore' ? T.ROCK : k === 'scrap_heap' ? T.DIRT : T.GRASS), `${k} ${st} ${v}`);
+        labelled(row, onGround(c, wT, hT, 2, k === 'rock' || k.includes('ore') ? T.ROCK : k === 'scrap_heap' ? T.DIRT : T.GRASS), `${k} ${st} ${v}`);
       }
     }
     sec.appendChild(row);
@@ -144,7 +145,7 @@ const looks: Appearance[] = [
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:6px;align-items:flex-end;padding:4px;border:1px solid #2a2f36;border-radius:4px';
     const variants: [string, Parameters<typeof art.drawStructure>[3]][] = [
-      ['done', { complete: true, progress: 1, lit: d.id === 'campfire', crop: d.id === 'farm_plot' ? 1 : undefined, frame: 0 }],
+      ['done', { complete: true, progress: 1, lit: d.id === 'campfire' || d.id === 'furnace', crop: d.id === 'farm_plot' ? 1 : undefined, frame: 0 }],
       ['group', { complete: true, progress: 1, lit: false, crop: d.id === 'farm_plot' ? 0.5 : undefined, color: '#3a7bd5', frame: 1 }],
       ['30%', { complete: false, progress: 0.3, frame: 0 }],
       ['70%', { complete: false, progress: 0.7, color: '#d5453a', frame: 0 }],
@@ -168,6 +169,17 @@ const looks: Appearance[] = [
     for (const cr of [-1, 0, 0.3, 0.6, 0.85, 1]) labelled(row, onGround(art.drawStructure('farm_plot', 3, 3, { complete: true, progress: 1, crop: cr }), 4, 4, 1), `crop ${cr}`);
     sec.appendChild(row);
   }
+  {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:6px;align-items:flex-end';
+    for (let f = 0; f < 4; f++) labelled(row, onGround(art.drawStructure('furnace', 1, 2, { complete: true, progress: 1, lit: true, frame: f }), 2, 4, 3), `furnace lit f${f}`);
+    labelled(row, onGround(art.drawStructure('furnace', 1, 2, { complete: true, progress: 1, lit: false }), 2, 4, 3), 'furnace unlit');
+    for (let f = 0; f < 4; f++) labelled(row, onGround(art.drawStructure('auto_turret', 1, 1, { complete: true, progress: 1, color: '#3a7bd5', frame: f }), 2, 3, 3), `turret f${f}`);
+    labelled(row, onGround(art.drawStructure('spike_trap', 1, 1, { complete: true, progress: 1 }), 2, 2, 3), 'spike trap');
+    labelled(row, onGround(art.drawStructure('spike_trap', 1, 1, { complete: true, progress: 1 }), 2, 2, 3, T.DIRT), 'on dirt');
+    labelled(row, onGround(art.drawStructure('rain_collector', 1, 1, { complete: true, progress: 1, color: '#c0392b' }), 2, 3, 3), 'rain collector');
+    sec.appendChild(row);
+  }
   timing.structures = performance.now() - t0;
 }
 
@@ -176,15 +188,88 @@ const looks: Appearance[] = [
   const sec = section('items', 'Item icons (3x), held items (3x), containers (3x), water glint');
   for (const id of ITEM_IDS) labelled(sec, scaled(art.drawItemIcon(id), 3, '#2c3238'), id);
   labelled(sec, scaled(art.drawItemIcon('unknown_thing'), 3, '#2c3238'), '?');
-  const held = ['axe', 'pickaxe', 'hammer', 'knife', 'club', 'spear', 'sword', 'bow', 'pistol', 'fishing_rod', 'hoe', 'berries'];
-  for (const id of held) {
+  for (const id of ITEM_IDS) {
     const c = art.drawHeldItem(id);
-    labelled(sec, c ? scaled(c, 3, '#41553a') : document.createElement('span'), `held ${id}${c ? '' : ' (null)'}`);
+    if (c) labelled(sec, scaled(c, 3, '#41553a'), `held ${id}`);
   }
+  labelled(sec, document.createElement('span'), `held berries -> ${art.drawHeldItem('berries') === null ? 'null' : 'NOT NULL'}`);
   for (const k of ['metal_locker', 'filing_cabinet', 'safe', 'wooden_crate', 'pallet', 'barrel', 'trash_bin', 'shelf', 'counter', 'desk', 'mystery']) {
     for (const e of [false, true]) labelled(sec, onGround(art.drawContainer(k, e), 2, 2, 3, T.FLOOR), `${k}${e ? ' (empty)' : ''}`);
   }
   for (let f = 0; f < 4; f++) labelled(sec, scaled(art.drawWaterGlint(f), 4, '#2f668f'), `glint ${f}`);
+}
+
+// ------------------------------------------------------------------ tiers
+{
+  const sec = section('tiers', 'Equipment by tier (4x): primitive / salvage / gunsmith / military, plus their held sprites in a hand-sized frame');
+  const tiers: [string, string[]][] = [
+    ['primitive', ['rock', 'axe', 'pickaxe', 'bone_club', 'bone_knife', 'torch', 'spear', 'bow', 'cloth_wraps', 'hide_hood', 'bone', 'animal_fat']],
+    ['salvage', ['metal_axe', 'metal_pickaxe', 'machete', 'crossbow', 'pipe_pistol', 'pipe_shotgun', 'molotov', 'wooden_armor', 'scrap_armor', 'metal_helmet', 'winter_coat', 'pipes']],
+    ['gunsmith', ['war_hammer', 'compound_bow', 'revolver', 'double_barrel', 'hunting_rifle', 'pipe_grenade', 'plate_armor', 'heavy_helmet', 'riot_helmet', 'binoculars', 'hq_metal', 'gears']],
+    ['military', ['smg', 'assault_rifle', 'pump_shotgun', 'bolt_rifle', 'rocket_launcher', 'rockets', 'demolition_charge', 'chainsaw', 'jackhammer', 'electronics', 'gun_frame', 'rifle_rounds']],
+  ];
+  for (const [name, ids] of tiers) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;align-items:flex-end;width:100%';
+    const lab = document.createElement('div'); lab.textContent = name; lab.style.cssText = 'width:80px;color:#f0e6cc'; row.appendChild(lab);
+    for (const id of ids) labelled(row, scaled(art.drawItemIcon(id), 4, '#2c3238'), id);
+    sec.appendChild(row);
+  }
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:8px;align-items:flex-end;width:100%;flex-wrap:wrap';
+  const ores = ['stone', 'metal_ore', 'sulfur_ore', 'hq_ore', 'metal', 'hq_metal', 'sulfur', 'charcoal', 'scrap', 'gunpowder', 'explosive_compound', 'low_grade_fuel'];
+  for (const id of ores) labelled(row, scaled(art.drawItemIcon(id), 4, '#2c3238'), id);
+  sec.appendChild(row);
+}
+
+// ------------------------------------------------------------------ armour overlays
+function wornSheet(a: Appearance, items: string[]): HTMLCanvasElement {
+  const body = art.drawCharacterSheet(a);
+  const c = document.createElement('canvas');
+  c.width = body.width; c.height = body.height;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(body, 0, 0);
+  for (const it of items) { const ov = art.drawArmorSheet(it, a); if (ov) ctx.drawImage(ov, 0, 0); }
+  return c;
+}
+{
+  const sec = section('armor', 'Armour overlays on the full character sheet (2x): every frame / facing, body sheet + overlay sheet drawn with the same frame');
+  const pairs: [string[], Appearance][] = [
+    [['cloth_wraps', 'hide_hood'], looks[0]],
+    [['leather_armor'], looks[1]],
+    [['wooden_armor', 'metal_helmet'], looks[3]],
+    [['scrap_armor', 'metal_helmet'], looks[2]],
+    [['winter_coat', 'hide_hood'], looks[5]],
+    [['riot_vest', 'riot_helmet'], looks[4]],
+    [['plate_armor', 'heavy_helmet'], looks[6]],
+    [['plate_armor'], looks[7]],
+  ];
+  for (const [items, a] of pairs) labelled(sec, scaled(wornSheet(a, items), 2, '#5d7f3d'), items.join(' + ') + ` (build ${a.build}, hair ${a.hairStyle}, acc ${a.accessory})`);
+}
+{
+  const sec = section('armor-lineup', 'Armour lineup (2x): each armour on builds 0/1/2, idle down / left / right / up, and walk + attack frames');
+  const all = [...ARMOR_BODY.map((b) => [b]), ...ARMOR_HEAD.map((h) => [h]), ['plate_armor', 'heavy_helmet'], ['scrap_armor', 'metal_helmet'], ['winter_coat', 'riot_helmet']];
+  const frames: [number, number][] = [[0, 0], [1, 0], [2, 0], [3, 0], [0, 2], [1, 5], [2, 6], [0, 3]];
+  const strip = document.createElement('canvas');
+  strip.width = frames.length * 3 * CHAR_W; strip.height = all.length * CHAR_H;
+  const ctx = strip.getContext('2d')!;
+  all.forEach((items, i) => {
+    for (let b = 0; b < 3; b++) {
+      const a: Appearance = { skin: (i + b) % 6, hair: (i * 3 + b) % 8, hairStyle: (i + b * 2) % 6, shirt: (i * 5 + b) % 12, pants: (i + b) % 6, build: b, accessory: (i + b) % 4 };
+      const sh = wornSheet(a, items);
+      frames.forEach(([r, c], k) => ctx.drawImage(sh, c * CHAR_W, r * CHAR_H, CHAR_W, CHAR_H, (b * frames.length + k) * CHAR_W, i * CHAR_H, CHAR_W, CHAR_H));
+    }
+  });
+  const bg = backdrop(Math.ceil(strip.width / TILE), Math.ceil(strip.height / TILE));
+  const c2 = document.createElement('canvas'); c2.width = strip.width; c2.height = strip.height;
+  const x2 = c2.getContext('2d')!; x2.drawImage(bg, 0, 0); x2.drawImage(strip, 0, 0);
+  labelled(sec, scaled(c2, 2), all.map((x) => x.join('+')).join(' | '));
+  void CHAR_COLS;
+}
+{
+  const sec = section('armor-raw', 'Raw overlay sheets (2x, on grey) for wooden_armor, winter_coat, heavy_helmet, riot_helmet');
+  for (const it of ['wooden_armor', 'winter_coat', 'heavy_helmet', 'riot_helmet']) labelled(sec, scaled(art.drawArmorSheet(it)!, 2, '#4a4e54'), it);
+  labelled(sec, document.createTextNode(`unknown id -> ${art.drawArmorSheet('sword') === null ? 'null' : 'NOT NULL'}`) as unknown as HTMLElement, '');
 }
 
 // ------------------------------------------------------------------ terrain
@@ -290,8 +375,8 @@ function synthTerrain(W: number, H: number): Uint8Array {
     const flat = t === 'farm_plot' || t === 'meeting_area';
     items.push({ y: flat ? -1000 : (y + d.h) * TILE - 1, draw: () => ctx.drawImage(s, x * TILE, (y + d.h) * TILE - s.height) });
   };
-  const person = (a: Appearance, x: number, y: number, row: number, col: number, held?: string) => {
-    const sh = art.drawCharacterSheet(a);
+  const person = (a: Appearance, x: number, y: number, row: number, col: number, held?: string, wear: string[] = []) => {
+    const sh = wear.length ? wornSheet(a, wear) : art.drawCharacterSheet(a);
     items.push({
       y: y * TILE, draw: () => {
         ctx.drawImage(sh, col * CHAR_W, row * CHAR_H, CHAR_W, CHAR_H, x * TILE - CHAR_W / 2, y * TILE - (CHAR_H - 2), CHAR_W, CHAR_H);
@@ -319,6 +404,14 @@ function synthTerrain(W: number, H: number): Uint8Array {
   person(looks[0], 17.5, 11.6, 0, 0); person(looks[1], 19.3, 12, 1, 1); person(looks[2], 16.2, 12.3, 2, 3, 'hammer');
   person(looks[3], 9.5, 4.8, 1, 3, 'axe'); person(looks[4], 22.5, 9.5, 0, 7); person(looks[5], 12.5, 15.8, 3, 1);
   person(looks[6], 25, 16.6, 2, 5, 'spear'); person(looks[7], 8, 12.4, 0, 4, 'hoe');
+  node('sulfur_ore', 24, 4, 1); node('hq_ore', 27, 5, 3); node('ore', 22, 4, 0, 'partial');
+  struct('furnace', 15, 13, { complete: true, progress: 1, lit: true, frame: 2 });
+  struct('auto_turret', 28, 10, { complete: true, progress: 1, color: '#c0392b', frame: 0 });
+  struct('rain_collector', 12, 11, { complete: true, progress: 1 });
+  struct('spike_trap', 26, 12, { complete: true, progress: 1 });
+  person(looks[1], 21, 7.6, 2, 3, 'jackhammer', ['scrap_armor', 'metal_helmet']);
+  person(looks[3], 24.5, 11.8, 1, 0, 'assault_rifle', ['plate_armor', 'heavy_helmet']);
+  person(looks[5], 14, 14.6, 0, 0, 'torch', ['winter_coat', 'hide_hood']);
   animal('deer', 3.5, 7, 1); animal('rabbit', 15, 3, 0); animal('wolf', 27.5, 16.8, 1); animal('boar', 24, 3.5, 2);
   items.sort((a, b) => a.y - b.y).forEach((i) => i.draw());
   sec.appendChild(scaled(c, 2));

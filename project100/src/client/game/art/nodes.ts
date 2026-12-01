@@ -204,38 +204,87 @@ function boulder(s: Spr, cx: number, base: number, rx: number, ry: number, R: Ra
   for (let i = 0; i < Math.round(ry * 1.2); i++) { if (s.has(x, y)) s.p(x, y, R.deep); if (s.has(x - 1, y)) s.p(x - 1, y, R.hi); y++; x += r() < 0.5 ? 1 : 0; }
 }
 
-const ORE_STONE: Ramp3 = { hi: '#a8a29a', base: '#7c766f', sh: '#585350', deep: '#3a3634' };
+type RockKind = 'rock' | 'ore' | 'sulfur_ore' | 'hq_ore';
 
-function rock(state: State, v: number, ore: boolean): HTMLCanvasElement {
+/** Brownish grey host rock for metal ore. */
+const ORE_STONE: Ramp3 = { hi: '#aca49a', base: '#7f776e', sh: '#5a544f', deep: '#3a3634' };
+/** Warm, slightly yellowish rock for sulfur. */
+const SULFUR_STONE: Ramp3 = { hi: '#b4aa92', base: '#887d64', sh: '#605744', deep: '#3e382c' };
+/** Dark blue-black rock for high-grade ore. */
+const HQ_STONE: Ramp3 = { hi: '#6c6e7c', base: '#464853', sh: '#30313a', deep: '#1d1e25' };
+const SULFUR = { hi: '#fff8a8', base: '#f2d838', sh: '#c4a016', deep: '#8a6c0c' };
+const VEIN = { white: '#f4feff', hi: '#bff0fa', base: '#7ccce4', sh: '#4a92b4' };
+
+const HOST: Record<RockKind, Ramp3> = { rock: STONE, ore: ORE_STONE, sulfur_ore: SULFUR_STONE, hq_ore: HQ_STONE };
+
+/** Little crystal cluster (sulfur) with its base at (x, y). */
+function crystal(s: Spr, x: number, y: number, h: number) {
+  for (let k = 0; k < h; k++) { s.p(x, y - k, k === h - 1 ? SULFUR.hi : SULFUR.base); s.p(x + 1, y - k, k === h - 1 ? SULFUR.base : SULFUR.sh); }
+  s.p(x - 1, y, SULFUR.base); s.p(x + 2, y, SULFUR.deep); s.p(x - 1, y - 1, SULFUR.hi);
+}
+
+function rock(state: State, v: number, kind: RockKind): HTMLCanvasElement {
   const s = new Spr(16, 16);
-  const R = ore ? ORE_STONE : STONE;
+  const R = HOST[kind];
+  const r = rng(v * 23 + 5 + kind.length);
   if (state === 'empty') {
-    const r = rng(v + 40);
+    const rr = rng(v + 40);
     for (let i = 0; i < 4; i++) {
-      const x = 3 + Math.floor(r() * 9), y = 10 + Math.floor(r() * 4);
+      const x = 3 + Math.floor(rr() * 9), y = 10 + Math.floor(rr() * 4);
       s.r(x, y, 2, 2, R.base); s.p(x, y, R.hi); s.p(x + 1, y + 1, R.sh);
-      if (ore && i === 0) s.p(x + 1, y, RUST.base);
+      if (i === 0 && kind === 'ore') { s.p(x + 1, y, RUST.hi); s.p(x, y + 1, RUST.base); }
+      if (i === 0 && kind === 'sulfur_ore') { s.p(x + 1, y, SULFUR.base); s.p(x, y + 1, SULFUR.sh); }
+      if (i === 0 && kind === 'hq_ore') { s.p(x + 1, y, VEIN.hi); s.p(x, y + 1, VEIN.sh); }
     }
     return finish(s, null);
   }
   const big = state === 'full';
   const rx = (big ? 6.4 : 4.8) + (v & 1) * 0.4, ry = (big ? 5.2 : 3.6) + ((v >> 1) & 1) * 0.5;
-  boulder(s, 7.5, 14, rx, ry, R, v * 19 + (ore ? 7 : 0));
+  boulder(s, 7.5, 14, rx, ry, R, v * 19 + (kind === 'rock' ? 0 : kind.length));
   if (big && (v & 1)) boulder(s, 12, 14.5, 2.8, 2.1, R, v + 99);
   if (big && !(v & 1)) boulder(s, 2.5, 14.5, 2.2, 1.6, R, v + 98);
-  if (ore) {
-    const r = rng(v * 23 + 5);
-    for (let i = 0; i < (big ? 4 : 2); i++) {
-      let x = Math.round(4 + r() * 7), y = Math.round(14 - ry * 1.6 + r() * ry);
-      for (let j = 0; j < 3; j++) {
-        if (s.has(x, y)) s.p(x, y, j === 0 ? RUST.hi : RUST.base);
-        if (s.has(x + 1, y)) s.p(x + 1, y, RUST.sh);
-        x += 1; y += r() < 0.5 ? 1 : 0;
+  const top = Math.round(14 - ry * 2);
+  if (kind === 'ore') {
+    // rusty-orange iron flecks and streaks
+    for (let i = 0; i < (big ? 6 : 3); i++) {
+      let x = Math.round(3 + r() * 9), y = Math.round(top + 2 + r() * (ry * 1.6));
+      const len = 1 + Math.floor(r() * 3);
+      for (let j = 0; j < len; j++) {
+        if (s.has(x, y) && s.has(x, y + 1)) { s.p(x, y, j === 0 ? RUST.hi : RUST.base); s.p(x, y + 1, RUST.sh); }
+        x += 1; y += r() < 0.4 ? 1 : 0;
       }
     }
-    for (let i = 0; i < (big ? 4 : 2); i++) {
-      const x = Math.round(4 + r() * 8), y = Math.round(14 - ry * 1.5 + r() * ry);
-      if (s.has(x, y)) { s.p(x, y, METAL.hi); s.p(x + 1, y, METAL.base); s.p(x, y + 1, METAL.sh); }
+    for (let i = 0; i < (big ? 5 : 3); i++) {
+      const x = Math.round(3 + r() * 10), y = Math.round(top + 2 + r() * ry * 1.5);
+      if (s.has(x, y)) s.p(x, y, '#e8a058');
+    }
+  } else if (kind === 'sulfur_ore') {
+    // yellow crystal deposits poking out of the rock
+    const spots: [number, number][] = [];
+    for (let i = 0; i < 40 && spots.length < (big ? 4 : 2); i++) {
+      const x = Math.round(3 + r() * 9), y = Math.round(top + 3 + r() * ry * 1.4);
+      if (!s.has(x - 1, y) || !s.has(x + 2, y) || !s.has(x, y + 1) || spots.some(([a, b]) => Math.abs(a - x) < 3 && Math.abs(b - y) < 3)) continue;
+      spots.push([x, y]);
+    }
+    spots.forEach(([x, y], i) => crystal(s, x, y, 2 + ((i + v) % 2)));
+    for (let i = 0; i < (big ? 6 : 3); i++) {
+      const x = Math.round(3 + r() * 10), y = Math.round(top + 2 + r() * ry * 1.6);
+      if (s.has(x, y)) s.p(x, y, SULFUR.sh);
+    }
+  } else if (kind === 'hq_ore') {
+    // bright silver / cyan veins zig-zagging through dark rock, with glints
+    for (let i = 0; i < (big ? 3 : 2); i++) {
+      let x = Math.round(2 + r() * 4), y = Math.round(top + 2 + r() * ry * 1.4);
+      const len = big ? 7 + Math.floor(r() * 4) : 5;
+      for (let j = 0; j < len; j++) {
+        if (s.has(x, y)) s.p(x, y, j % 3 === 1 ? VEIN.hi : VEIN.base);
+        if (s.has(x, y + 1) && j % 2 === 0) s.p(x, y + 1, VEIN.sh);
+        x += 1; y += r() < 0.5 ? (r() < 0.5 ? -1 : 1) : 0;
+      }
+    }
+    for (let i = 0; i < (big ? 3 : 2); i++) {
+      const x = Math.round(3 + r() * 9), y = Math.round(top + 2 + r() * ry * 1.3);
+      if (s.has(x, y) && s.has(x + 1, y) && s.has(x - 1, y)) { s.p(x, y, VEIN.white); s.p(x - 1, y, VEIN.hi); s.p(x + 1, y, VEIN.hi); s.p(x, y - 1, VEIN.hi); }
     }
   } else if ((v & 3) === 3) {
     // moss cap
@@ -313,10 +362,12 @@ export function drawNode(kind: string, state: 'full' | 'partial' | 'empty', vari
     case 'pine': return pine(state, v);
     case 'berry_bush': return bush(state, v);
     case 'herb': return herb(state, v);
-    case 'rock': return rock(state, v, false);
-    case 'ore': return rock(state, v, true);
+    case 'rock': return rock(state, v, 'rock');
+    case 'ore': return rock(state, v, 'ore');
+    case 'sulfur_ore': return rock(state, v, 'sulfur_ore');
+    case 'hq_ore': return rock(state, v, 'hq_ore');
     case 'wild_wheat': return wheat(state, v);
     case 'scrap_heap': return scrap(state, v);
-    default: return rock(state, v, false);
+    default: return rock(state, v, 'rock');
   }
 }

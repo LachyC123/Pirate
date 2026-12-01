@@ -29,6 +29,10 @@ const out = `# Items, resources and the tech tree
 
 Generated from \`src/shared/catalog.ts\` by \`scripts/gen-items-doc.ts\`. Agents receive the same information (in compressed form) in their system prompt.
 
+![A survivor in plate armour and a heavy helmet holding a pistol, beside one in a riot helmet (sandbox "Arm survivors" intervention in the offline demo)](screens/gear.png)
+
+![Every item icon by tier](art-preview.png)
+
 ## How progression works
 
 1. **Primitive (T0)**: everyone wakes with a rock and a torch. Wood, stone, bone and cloth make stone tools, spears, bows, bone weapons, cloth wraps and hide hoods anywhere.

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ExperimentConfigSchema, type ExperimentConfig } from '../shared/config';
-import { MINUTES_PER_DAY, timeOfDay, STRUCTURES, seasonAt } from '../shared/catalog';
+import { MINUTES_PER_DAY, timeOfDay, STRUCTURES, ITEMS, seasonAt } from '../shared/catalog';
 import type { ServerMessage, StatsView } from '../shared/protocol';
 import { Simulation } from './sim/simulation';
 import { Cognition } from './ai/cognition';
@@ -229,6 +229,23 @@ export class Experiment {
         sim.world.containers.push({ id, kind: 'supply cache', x: Math.floor(x), y: Math.floor(y), ruinId: 'intervention', inventory: inv, searchedBy: [] });
         sim.dirty.containers = true;
         detail = `A supply cache appeared at (${Math.floor(x)},${Math.floor(y)}) containing ${Object.entries(inv).map(([k, v]) => `${v} ${k}`).join(', ')}.`;
+        break;
+      }
+      case 'arm_t1': case 'arm_t3': {
+        const top = type === 'arm_t3';
+        const pool = (cat: string, slot?: string) => Object.values(ITEMS).filter((i) => i.category === cat && (slot ? (i.slot ?? 'body') === slot : true) && !i.throwable && !i.explosive?.structure && (top ? (i.tier ?? 0) >= 2 : i.tier === 1));
+        const weapons = pool('weapon'), bodies = pool('armor', 'body'), heads = pool('armor', 'head');
+        const got: string[] = [];
+        for (const a of sim.agents) {
+          if (!a.alive || Math.hypot(a.x - x, a.y - y) > r) continue;
+          const w = rng.pick(weapons), b = rng.pick(bodies), h = rng.pick(heads);
+          for (const it of [w, b, h]) if (it) sim.addItem(a.inventory, it.id, 1);
+          if (w?.ammo) sim.addItem(a.inventory, w.ammo, w.ammo === 'rockets' ? 3 : 24);
+          a.equipped.weapon = w?.id ?? a.equipped.weapon; a.equipped.armor = b?.id ?? a.equipped.armor; a.equipped.head = h?.id ?? a.equipped.head;
+          sim.feedback(a, `A mysterious crate of gear appeared at your feet: ${[w, b, h].filter(Boolean).map((i) => i!.name.toLowerCase()).join(', ')}.`, 'event');
+          got.push(a.name);
+        }
+        detail = `${got.length} survivors near (${Math.round(x)},${Math.round(y)}) received ${top ? 'military' : 'salvage'} gear.`;
         break;
       }
       case 'disease': {

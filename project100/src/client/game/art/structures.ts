@@ -19,6 +19,7 @@ const EXTRA: Record<string, number> = {
   campfire: 8, tent: 6, shelter: 8, house: 14, storage_chest: 2, storehouse: 14, farm_plot: 0,
   workshop: 12, well: 14, fence: 4, wall: 8, gate: 8, watchtower: 34, medical_tent: 8,
   meeting_area: 2, grave: 6, banner: 18,
+  furnace: 14, advanced_workshop: 12, engineering_bench: 12, rain_collector: 10, spike_trap: 0, auto_turret: 8,
 };
 
 // ------------------------------------------------------------------ helpers
@@ -717,6 +718,292 @@ function banner(s: Spr, W: number, H: number, o: StructureArtOptions) {
   s.hl(3, 14, 2, WOOD_DARK.base);
 }
 
+// ------------------------------------------------------------------ industry & defences
+
+const STEEL_W: Ramp3 = { hi: '#dfe6ec', base: '#a6b0ba', sh: '#727c88', deep: '#4a525c' };
+const GUNMETAL: Ramp3 = { hi: '#6a7078', base: '#43474e', sh: '#2e3136', deep: '#1c1e22' };
+const CONCRETE: Ramp3 = { hi: '#a4a29a', base: '#86847c', sh: '#68665f', deep: '#4c4a45' };
+const TOOLRED: Ramp3 = { hi: '#e06a52', base: '#b83c2e', sh: '#862a22', deep: '#561a16' };
+const HAZARD_Y = '#e8b62a';
+
+function furnace(s: Spr, W: number, H: number, o: StructureArtOptions) {
+  const A = o.color ? accent(o.color) : null;
+  const lit = !!o.lit;
+  const f = (o.frame ?? 0) & 3;
+  const base = H - 1;
+  const bodyTop = H - 20;
+  const R = STONE_WARM;
+  // kiln body: front face of fitted blocks, shoulders tapering into the chimney
+  stoneBlocks(s, 1, bodyTop, 14, base - bodyTop + 1, R, 17, 3, 5);
+  for (let y = bodyTop - 7; y < bodyTop; y++) {
+    const t = (y - (bodyTop - 7)) / 7;
+    const x0 = Math.round(4 - t * 3), x1 = Math.round(11 + t * 3);
+    for (let x = x0; x <= x1; x++) {
+      let c = x < x0 + 2 ? R.hi : x > x1 - 2 ? R.sh : mix(R.base, R.hi, 0.3);
+      if ((y - bodyTop) % 3 === 0) c = mix(c, R.deep, 0.35);
+      if (hash(x, y, 4) > 0.85) c = mix(c, R.deep, 0.3);
+      s.p(x, y, c);
+    }
+  }
+  // chimney with a cap and a dark flue
+  stoneBlocks(s, 5, 3, 6, bodyTop - 9, STONE, 19, 3, 3);
+  s.hl(4, 11, 1, STONE.hi); s.hl(4, 11, 2, STONE.sh); s.p(4, 1, lt(STONE.hi, 0.3));
+  s.r(6, 0, 4, 1, DARK);
+  if (A) { s.hl(5, 10, 9, A.base); s.hl(5, 10, 10, A.sh); s.p(5, 9, A.hi); }
+  // iron band around the body
+  s.hl(1, 14, bodyTop + 2, METAL.sh); s.hl(1, 14, bodyTop + 3, METAL.deep); s.p(2, bodyTop + 2, METAL.hi); s.p(13, bodyTop + 2, METAL.hi);
+  // arched mouth
+  const mx0 = 4, mx1 = 11, my0 = base - 11, my1 = base - 3;
+  const inMouth = (x: number, y: number) => y >= my0 && y <= my1 && x >= mx0 && x <= mx1 &&
+    !(y === my0 && (x < mx0 + 2 || x > mx1 - 2)) && !(y === my0 + 1 && (x === mx0 || x === mx1));
+  // voussoir stones around the arch
+  for (let y = my0 - 1; y <= my1; y++) for (let x = mx0 - 1; x <= mx1 + 1; x++) {
+    if (inMouth(x, y)) continue;
+    if (inMouth(x + 1, y) || inMouth(x - 1, y) || inMouth(x, y + 1)) s.p(x, y, lit ? mix(STONE.hi, FIRE.orange, 0.45) : STONE.hi);
+  }
+  const r = rng(f * 31 + 3);
+  for (let y = my0; y <= my1; y++) for (let x = mx0; x <= mx1; x++) {
+    if (!inMouth(x, y)) continue;
+    if (!lit) {
+      let c: string = y > my1 - 2 ? ASH.sh : DARK;
+      if (y === my1 - 2 && (x === 6 || x === 9)) c = '#3a2c26';
+      s.p(x, y, c);
+      continue;
+    }
+    // glowing interior: hot centre, flickering tongues
+    const dx = Math.abs(x - 7.5) / 4, dy = (my1 - y) / (my1 - my0);
+    const heat = 1 - dx * 0.7 - dy * 0.55 + (r() - 0.5) * 0.35;
+    s.p(x, y, heat > 0.75 ? FIRE.white : heat > 0.5 ? FIRE.yellow : heat > 0.25 ? FIRE.orange : heat > 0.05 ? FIRE.red : FIRE.deep);
+  }
+  if (lit) {
+    // embers on the grate, glow spilling onto the sill and stones
+    for (let x = mx0; x <= mx1; x++) s.p(x, my1, (x + f) % 3 === 0 ? FIRE.yellow : FIRE.red);
+    s.hl(mx0 - 1, mx1 + 1, my1 + 1, mix(STONE.hi, FIRE.orange, 0.55));
+    for (let y = bodyTop + 4; y < my0 - 1; y++) for (let x = 3; x <= 12; x++) if (hash(x, y, 9) > 0.55 && Math.abs(x - 7.5) < 4) s.pa(x, y, FIRE.orange, 0.18);
+    // sparks and smoke above the flue
+    s.p(7 + (f & 1), 0, FIRE.yellow);
+    s.p(6 + ((f >> 1) & 1) * 3, -1 + 1, FIRE.orange);
+  } else {
+    s.p(7, 0, '#6a6460');
+  }
+  s.hl(mx0 - 1, mx1 + 1, my1 + 1, lit ? mix(STONE.hi, FIRE.orange, 0.55) : STONE.hi);
+  s.hl(1, 14, base, R.deep);
+}
+
+/** Corrugated sheet steel (clean) over a rectangle. */
+function corrugated(s: Spr, x0: number, y0: number, w: number, h: number, R: Ramp3, seed: number) {
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+    const k = (x - x0) % 3;
+    let c = k === 0 ? R.hi : k === 2 ? R.sh : R.base;
+    if ((x - x0) % 15 === 14) c = R.deep;
+    if (hash(x, y, seed) > 0.97) c = mix(c, R.deep, 0.3);
+    s.p(x, y, c);
+  }
+}
+
+function advancedWorkshop(s: Spr, W: number, H: number, o: StructureArtOptions) {
+  const A = o.color ? accent(o.color) : null;
+  const base = H - 1, wallTop = 3, floorY = 28;
+  const WALL: Ramp3 = { hi: '#b8c4cc', base: '#8e9aa4', sh: '#6a7680', deep: '#4a545e' };
+  // concrete slab
+  for (let y = floorY; y <= base; y++) for (let x = 1; x < W - 1; x++) {
+    const h = hash(x, y, 31);
+    s.p(x, y, h > 0.93 ? CONCRETE.sh : h < 0.05 ? CONCRETE.hi : (x + y * 3) % 17 === 0 ? '#5e5a52' : CONCRETE.base);
+  }
+  s.hl(1, W - 2, base, CONCRETE.deep);
+  // back wall of clean corrugated steel with an I-beam top
+  corrugated(s, 2, wallTop + 2, W - 4, floorY - wallTop - 2, WALL, 33);
+  s.hl(1, W - 2, wallTop, STEEL_W.hi); s.hl(1, W - 2, wallTop + 1, STEEL_W.sh);
+  post(s, 1, wallTop, floorY + 2, GUNMETAL, 2); post(s, W - 3, wallTop, floorY + 2, GUNMETAL, 2);
+  // hanging work lamp
+  s.vl(26, wallTop + 2, wallTop + 4, GUNMETAL.base); s.hl(24, 28, wallTop + 5, GUNMETAL.hi); s.hl(25, 27, wallTop + 6, '#fff2b0');
+  // pegboard with tools
+  const pb = { x: 5, y: 8, w: 18, h: 12 };
+  s.r(pb.x, pb.y, pb.w, pb.h, '#c6a676'); s.hl(pb.x, pb.x + pb.w - 1, pb.y, '#e0c494'); s.vl(pb.x + pb.w - 1, pb.y, pb.y + pb.h - 1, '#9a7e54');
+  s.hl(pb.x, pb.x + pb.w - 1, pb.y + pb.h - 1, '#8a6e48');
+  for (let y = pb.y + 1; y < pb.y + pb.h - 1; y += 2) for (let x = pb.x + 1; x < pb.x + pb.w - 1; x += 2) s.p(x, y, '#9a7e54');
+  // wrench, hammer, saw, screwdriver, pliers
+  s.vl(7, 10, 17, STEEL_W.base); s.r(6, 9, 3, 2, STEEL_W.base); s.p(7, 9, '#c6a676'); s.p(6, 17, STEEL_W.sh);
+  s.vl(11, 11, 18, WOOD.base); s.r(9, 10, 5, 2, GUNMETAL.base); s.p(9, 10, GUNMETAL.hi);
+  s.r(15, 10, 5, 3, STEEL_W.base); s.hl(15, 19, 13, STEEL_W.sh); for (let x = 15; x < 20; x += 2) s.p(x, 13, STEEL_W.deep); s.r(19, 9, 2, 3, TOOLRED.base);
+  s.vl(16, 15, 18, STEEL_W.hi); s.r(15, 15, 3, 1, TOOLRED.base);
+  s.line(19, 15, 20, 18, TOOLRED.sh); s.line(21, 15, 20, 18, TOOLRED.base); s.p(20, 15, STEEL_W.base);
+  // gas cylinder for welding
+  s.r(W - 8, 12, 4, 17, '#3e7a54'); s.vl(W - 8, 12, 28, '#5e9e72'); s.vl(W - 5, 12, 28, '#285238');
+  s.hl(W - 7, W - 6, 11, '#285238'); s.r(W - 7, 9, 2, 2, STEEL_W.base); s.p(W - 7, 9, STEEL_W.hi);
+  // red rolling tool chest
+  const tx = 31, tw = 8, ty = 14;
+  s.r(tx, ty, tw, floorY + 6 - ty, TOOLRED.base); s.vl(tx, ty, floorY + 5, TOOLRED.hi); s.vl(tx + tw - 1, ty, floorY + 5, TOOLRED.sh);
+  s.hl(tx, tx + tw - 1, ty, lt(TOOLRED.hi, 0.2));
+  for (let y = ty + 3; y < floorY + 5; y += 3) { s.hl(tx + 1, tx + tw - 2, y, TOOLRED.deep); s.hl(tx + 3, tx + tw - 4, y + 1, STEEL_W.hi); }
+  if (A) { s.r(tx + 1, ty + 1, tw - 2, 1, A.base); s.p(tx + 1, ty + 1, A.hi); s.hl(3, W - 4, wallTop + 2, A.base); s.hl(3, W - 4, wallTop + 3, A.sh); }
+  s.p(tx + 1, floorY + 6, GUNMETAL.deep); s.p(tx + tw - 2, floorY + 6, GUNMETAL.deep);
+  // long steel workbench with drawers
+  const bx0 = 3, bx1 = 29, by = 25;
+  s.r(bx0, by, bx1 - bx0 + 1, 2, STEEL_W.base); s.hl(bx0, bx1, by, lt(STEEL_W.hi, 0.3)); s.hl(bx0, bx1, by + 1, STEEL_W.sh);
+  s.r(bx0, by + 2, bx1 - bx0 + 1, 3, GUNMETAL.base); s.hl(bx0, bx1, by + 2, GUNMETAL.deep);
+  for (let x = bx0; x <= bx1; x++) s.p(x, by + 4, Math.floor(x / 2) % 2 ? HAZARD_Y : '#22201e'); // hazard stripe
+  s.r(bx0 + 1, by + 5, 9, 9, STEEL_W.sh); s.vl(bx0 + 1, by + 5, by + 13, STEEL_W.base);
+  for (const y of [by + 7, by + 10]) { s.hl(bx0 + 2, bx0 + 9, y, STEEL_W.deep); s.hl(bx0 + 4, bx0 + 7, y + 1, STEEL_W.hi); }
+  post(s, bx1 - 2, by + 5, base - 2, GUNMETAL, 2); post(s, 14, by + 5, base - 2, GUNMETAL, 2);
+  // heavy bench vice + bench grinder + parts
+  s.r(4, by - 4, 6, 4, '#4a6a8a'); s.hl(4, 9, by - 4, '#7a9aba'); s.r(10, by - 3, 1, 2, '#4a6a8a');
+  s.hl(3, 10, by - 5, STEEL_W.hi); s.vl(6, by - 7, by - 4, STEEL_W.base); s.hl(5, 7, by - 7, STEEL_W.hi);
+  s.r(19, by - 4, 6, 3, GUNMETAL.base); s.hl(19, 24, by - 4, GUNMETAL.hi);
+  s.ell(18, by - 3, 1.4, 1.4, STEEL_W.base); s.ell(25.5, by - 3, 1.4, 1.4, STEEL_W.base); s.p(18, by - 4, STEEL_W.hi);
+  s.r(12, by - 1, 4, 1, STEEL_W.hi); s.r(13, by - 2, 2, 1, RUST.base);
+}
+
+function engineeringBench(s: Spr, W: number, H: number, o: StructureArtOptions) {
+  const A = o.color ? accent(o.color) : null;
+  const f = (o.frame ?? 0) & 3;
+  const base = H - 1, wallTop = 3, floorY = 28;
+  const PANEL: Ramp3 = { hi: '#5a6270', base: '#3a404a', sh: '#2a2e36', deep: '#181b20' };
+  const CYAN = '#5ae8ff', CYAN_D = '#2a8aa8', GREEN = '#6aff8a';
+  // dark diamond-plate floor
+  for (let y = floorY; y <= base; y++) for (let x = 1; x < W - 1; x++) {
+    let c = ((x + y) % 4 === 0 || (x - y + 64) % 4 === 0) ? PANEL.base : PANEL.sh;
+    if ((x + y * 2) % 9 === 0) c = PANEL.hi;
+    s.p(x, y, c);
+  }
+  s.hl(1, W - 2, floorY, PANEL.hi); s.hl(1, W - 2, base, PANEL.deep);
+  // back wall: dark steel panels with seams and rivets
+  for (let y = wallTop; y < floorY; y++) for (let x = 2; x < W - 2; x++) {
+    let c = PANEL.base;
+    if ((x - 2) % 11 === 0) c = PANEL.deep; else if ((x - 2) % 11 === 1) c = PANEL.hi;
+    if (y === wallTop || y === wallTop + 12) c = PANEL.hi;
+    if ((y === wallTop + 2 || y === floorY - 2) && (x - 2) % 11 === 3) c = STEEL_W.sh;
+    s.p(x, y, c);
+  }
+  s.hl(1, W - 2, wallTop - 1, GUNMETAL.hi);
+  post(s, 1, wallTop - 1, floorY + 2, GUNMETAL, 2); post(s, W - 3, wallTop - 1, floorY + 2, GUNMETAL, 2);
+  // monitor showing a blueprint
+  const mx = 6, my = 6, mw = 14, mh = 10;
+  s.r(mx - 1, my - 1, mw + 2, mh + 2, '#101216');
+  s.r(mx, my, mw, mh, '#0c2a36');
+  for (let x = mx; x < mx + mw; x += 3) s.vl(x, my, my + mh - 1, '#123a4a');
+  for (let y = my; y < my + mh; y += 3) s.hl(mx, mx + mw - 1, y, '#123a4a');
+  s.hl(mx + 2, mx + 10, my + 4, CYAN); s.hl(mx + 2, mx + 5, my + 5, CYAN_D); s.r(mx + 6, my + 5, 2, 2, CYAN_D); s.p(mx + 11, my + 4, CYAN_D); s.p(mx + 2, my + 3, CYAN_D);
+  s.hl(mx + 1, mx + 4 + f, my + 8, GREEN); s.p(mx + 12, my + 1, GREEN);
+  s.vl(mx + mw / 2, my + mh + 1, my + mh + 3, GUNMETAL.base);
+  // indicator light strip + cables
+  const leds = ['#ff4a3a', '#6aff8a', '#ffc84a', '#6aff8a', CYAN];
+  leds.forEach((c, i) => { const on = (i + f) % 4 !== 0; s.p(24 + i * 2, 7, on ? c : mix(c, '#000000', 0.6)); s.p(24 + i * 2, 8, PANEL.deep); });
+  s.line(23, 10, 30, 16, '#2a2a30'); s.line(24, 10, 33, 15, '#8a2a2a'); s.line(25, 10, 31, 19, '#2a4a8a');
+  // equipment rack with blinking lights
+  const rx = 35, rw = 9;
+  s.r(rx, 5, rw, floorY + 6 - 5, GUNMETAL.base); s.vl(rx, 5, floorY + 5, GUNMETAL.hi); s.vl(rx + rw - 1, 5, floorY + 5, GUNMETAL.deep); s.hl(rx, rx + rw - 1, 5, GUNMETAL.hi);
+  for (let y = 7; y < floorY + 4; y += 3) {
+    s.hl(rx + 1, rx + rw - 2, y, PANEL.deep); s.hl(rx + 1, rx + rw - 2, y + 1, GUNMETAL.sh);
+    s.p(rx + 2, y + 1, ((y + f) % 4) < 2 ? GREEN : '#2a5a32'); s.p(rx + 4, y + 1, ((y * 3 + f) % 5) < 2 ? '#ffc84a' : '#5a4a20');
+    for (let x = rx + 5; x < rx + rw - 1; x++) s.p(x, y + 1, (x & 1) ? PANEL.deep : GUNMETAL.sh);
+  }
+  if (A) { s.vl(rx + 1, 6, floorY + 4, A.base); s.vl(rx + 2, 6, floorY + 4, A.sh); }
+  // the bench: dark top with a glowing trim line, closed front
+  const bx0 = 3, bx1 = 32, by = 25;
+  s.r(bx0, by, bx1 - bx0 + 1, 2, GUNMETAL.base); s.hl(bx0, bx1, by, GUNMETAL.hi); s.hl(bx0, bx1, by + 1, CYAN_D);
+  s.r(bx0, by + 2, bx1 - bx0 + 1, 9, PANEL.sh); s.hl(bx0, bx1, by + 2, PANEL.deep); s.vl(bx0, by + 2, by + 10, PANEL.base);
+  s.hl(bx0, bx1, by + 10, PANEL.deep);
+  for (const x of [bx0 + 4, bx0 + 14, bx0 + 24]) { s.r(x, by + 4, 6, 4, PANEL.base); s.hl(x, x + 5, by + 4, PANEL.hi); s.hl(x + 2, x + 3, by + 6, STEEL_W.sh); }
+  s.p(bx1 - 2, by + 4, ((f & 1) ? GREEN : '#ff4a3a'));
+  post(s, bx0 + 1, by + 11, base - 2, GUNMETAL, 2); post(s, bx1 - 2, by + 11, base - 2, GUNMETAL, 2);
+  // gun parts laid out on the bench: receiver, barrel, magazine, scope
+  s.hl(5, 16, by - 1, '#1c1e22'); s.r(8, by - 3, 5, 2, '#2e3136'); s.hl(8, 12, by - 3, '#6a7078');
+  s.hl(13, 18, by - 2, STEEL_W.sh); s.p(5, by - 2, '#303237'); s.p(6, by - 2, '#303237');
+  s.r(20, by - 3, 2, 3, '#303237'); s.p(20, by - 3, '#4c4f55');
+  s.hl(24, 28, by - 2, '#222428'); s.p(28, by - 2, CYAN); s.hl(24, 28, by - 3, '#4c4f55');
+  // magnifier lamp on an articulated arm
+  s.line(30, by - 1, 30, by - 6, GUNMETAL.hi); s.line(30, by - 6, 26, by - 9, GUNMETAL.hi);
+  s.r(24, by - 10, 4, 2, GUNMETAL.base); s.hl(24, 27, by - 8, '#fff2b0');
+}
+
+function rainCollector(s: Spr, W: number, H: number, o: StructureArtOptions) {
+  const A = o.color ? accent(o.color) : null;
+  const base = H - 1;
+  const TARP: Ramp3 = { hi: '#6a9ac8', base: '#3f6e9e', sh: '#2c5078', deep: '#1c3452' };
+  // posts
+  post(s, 1, 2, base - 1, WOOD, 2); post(s, 13, 2, base - 1, WOOD, 2);
+  s.hl(1, 14, base - 7, WOOD_DARK.base); s.hl(1, 14, base - 6, WOOD_DARK.sh); // cross brace
+  // barrel
+  const bx0 = 4, bx1 = 11, by0 = base - 9;
+  for (let y = by0; y <= base; y++) {
+    const bulge = y > by0 + 1 && y < base - 1 ? 1 : 0;
+    s.hl(bx0 - bulge, bx1 + bulge, y, WOOD.base);
+    s.p(bx0 - bulge, y, WOOD.hi); s.p(bx1 + bulge, y, WOOD.sh); s.p(bx1 + bulge - 1, y, mix(WOOD.base, WOOD.sh, 0.5));
+  }
+  for (const y of [by0 + 2, base - 2]) s.hl(bx0 - 1, bx1 + 1, y, METAL.sh);
+  s.ell(7.5, by0, 3.6, 1.1, '#2a4a62'); s.hl(6, 9, by0, '#6aa8d0');
+  // spout from the funnel into the barrel
+  s.vl(7, 10, by0 - 1, TARP.sh); s.vl(8, 10, by0 - 1, TARP.deep);
+  // tarp funnel stretched between the post tops, pooled water in the middle
+  for (let y = 2; y <= 10; y++) {
+    const t = (y - 2) / 8;
+    const half = 6.6 - t * 5.4;
+    const x0 = Math.round(7.5 - half), x1 = Math.round(7.5 + half);
+    for (let x = x0; x <= x1; x++) {
+      let c = x < 7 ? TARP.base : TARP.sh;
+      if (x === x0) c = TARP.hi;
+      if (x === x1) c = TARP.deep;
+      if (y === 2) c = TARP.hi;
+      if (y >= 4 && y <= 7 && Math.abs(x - 7.5) < half - 1.5) c = y === 4 ? '#a8dcf4' : '#5aa0cc';
+      s.p(x, y, c);
+    }
+  }
+  s.p(6, 5, '#e8f8ff');
+  // ropes to the posts
+  s.p(1, 2, CLOTH.sh); s.p(14, 2, CLOTH.sh);
+  if (A) { s.r(13, 6, 2, 2, A.base); s.p(13, 6, A.hi); s.p(12, 7, A.sh); }
+}
+
+function spikeTrap(s: Spr, W: number, H: number, o: StructureArtOptions) {
+  void o;
+  // loose dirt + leaf litter, semi-transparent so the terrain shows through
+  for (let y = 4; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
+    const dx = (x - 7.5) / 6, dy = (y - 9) / 5;
+    if (dx * dx + dy * dy > 1) continue;
+    const h = hash(x, y, 77);
+    if (h < 0.45) continue;
+    s.pa(x, y, h > 0.85 ? '#7a6a3a' : h > 0.7 ? '#5a6a32' : '#6c5434', 0.55);
+  }
+  // a few crossed twigs covering the pit
+  s.line(3, 11, 7, 9, '#6a4a2e'); s.line(9, 6, 12, 8, '#6a4a2e'); s.line(5, 6, 6, 7, '#5a3e26');
+  // sharpened stake tips barely poking out
+  for (const [x, y] of [[4, 8], [8, 7], [11, 10], [7, 11], [10, 6]] as [number, number][]) {
+    s.p(x, y - 1, WOOD.hi); s.p(x, y, WOOD.base); s.p(x + 1, y, '#3a2a1c');
+  }
+}
+
+function autoTurret(s: Spr, W: number, H: number, o: StructureArtOptions) {
+  const A = o.color ? accent(o.color) : null;
+  const f = (o.frame ?? 0) & 3;
+  const base = H - 1;
+  const HQ: Ramp3 = { hi: '#e8f4fc', base: '#a4c4da', sh: '#6a8ca8', deep: '#40607c' };
+  // tripod legs + feet
+  s.line(7, base - 7, 2, base - 1, GUNMETAL.base); s.line(8, base - 7, 3, base - 1, GUNMETAL.sh);
+  s.line(8, base - 7, 13, base - 1, GUNMETAL.sh); s.line(9, base - 7, 14, base - 1, GUNMETAL.deep);
+  s.vl(8, base - 7, base - 3, GUNMETAL.hi); s.vl(9, base - 7, base - 3, GUNMETAL.sh);
+  s.hl(1, 3, base, GUNMETAL.deep); s.hl(13, 15, base, GUNMETAL.deep); s.hl(7, 10, base - 2, GUNMETAL.deep);
+  // pivot
+  s.r(6, base - 9, 5, 2, GUNMETAL.base); s.hl(6, 10, base - 9, GUNMETAL.hi);
+  // housing: armoured box with high-grade plates
+  const hx0 = 3, hx1 = 12, hy0 = base - 17, hy1 = base - 10;
+  s.r(hx0, hy0, hx1 - hx0 + 1, hy1 - hy0 + 1, HQ.base);
+  s.hl(hx0, hx1, hy0, HQ.hi); s.vl(hx0, hy0, hy1, HQ.hi); s.hl(hx0, hx1, hy1, HQ.deep); s.vl(hx1, hy0, hy1, HQ.sh);
+  s.hl(hx0 + 1, hx1 - 1, hy0 + 3, HQ.sh);
+  for (const [x, y] of [[hx0 + 1, hy0 + 1], [hx1 - 1, hy0 + 1], [hx0 + 1, hy1 - 1], [hx1 - 1, hy1 - 1]] as [number, number][]) s.p(x, y, HQ.deep);
+  if (A) { s.hl(hx0 + 1, hx1 - 1, hy0 + 5, A.base); s.hl(hx0 + 1, hx1 - 1, hy0 + 6, A.sh); }
+  // ammo box on the side
+  s.r(hx1 + 1, hy0 + 3, 3, 4, '#666e42'); s.hl(hx1 + 1, hx1 + 3, hy0 + 3, '#8e9862'); s.p(hx1 + 3, hy0 + 6, '#2f341d');
+  // sensor eye + barrel to the left, muzzle toward the viewer
+  s.r(hx0 + 2, hy0 + 1, 3, 2, '#141518'); s.p(hx0 + 3, hy0 + 1, f === 2 ? '#ff8a6a' : '#e8342a');
+  s.hl(0, hx0, hy0 + 4, GUNMETAL.hi); s.hl(0, hx0, hy0 + 5, GUNMETAL.base); s.hl(0, hx0, hy0 + 6, GUNMETAL.deep);
+  s.vl(0, hy0 + 3, hy0 + 7, GUNMETAL.sh); s.p(0, hy0 + 5, '#101012');
+  // status light on top: pulses with the frame
+  const led = ['#ff3a2a', '#c8281e', '#ff7a5a', '#8a1c16'][f];
+  s.p(hx1 - 2, hy0 - 1, led); s.p(hx1 - 3, hy0 - 1, GUNMETAL.base); s.p(hx1 - 1, hy0 - 1, GUNMETAL.base);
+  s.vl(hx1 - 5, hy0 - 3, hy0 - 1, GUNMETAL.base); s.p(hx1 - 5, hy0 - 4, GUNMETAL.hi); // antenna
+}
+
 // ------------------------------------------------------------------ construction
 
 function construction(full: Spr, W: number, H: number, fpH: number, progress: number, color: string | undefined): Spr {
@@ -770,9 +1057,11 @@ function construction(full: Spr, W: number, H: number, fpH: number, progress: nu
 const PAINT: Record<string, (s: Spr, W: number, H: number, o: StructureArtOptions) => void> = {
   campfire, tent, shelter, house, storage_chest: chest, storehouse, farm_plot: farmPlot, workshop, well,
   fence, wall, gate, watchtower, medical_tent: medicalTent, meeting_area: meetingArea, grave, banner,
+  furnace, advanced_workshop: advancedWorkshop, engineering_bench: engineeringBench, rain_collector: rainCollector,
+  spike_trap: spikeTrap, auto_turret: autoTurret,
 };
 
-const NO_SHADOW = new Set(['farm_plot', 'meeting_area', 'campfire', 'grave']);
+const NO_SHADOW = new Set(['farm_plot', 'meeting_area', 'campfire', 'grave', 'spike_trap']);
 
 export function drawStructure(type: string, w: number, h: number, o: StructureArtOptions): HTMLCanvasElement {
   const tw = Math.max(1, Math.round(w) || 1), th = Math.max(1, Math.round(h) || 1);
@@ -785,9 +1074,10 @@ export function drawStructure(type: string, w: number, h: number, o: StructureAr
     // unknown type: a generic crate-like block
     stoneBlocks(art, 1, H - fpH + 2, W - 2, fpH - 3, WOOD, 3, 4, 8);
   }
-  const flat = type === 'farm_plot' || type === 'meeting_area';
+  const flat = type === 'farm_plot' || type === 'meeting_area' || type === 'spike_trap';
+  // spike traps stay unoutlined so they blend into the ground
   if (!flat) art.outline(0.8);
-  else art.outline(0.55);
+  else if (type !== 'spike_trap') art.outline(0.55);
   let body = art;
   if (!o.complete) {
     body = construction(art, W, H, fpH, o.progress, o.color);

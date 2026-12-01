@@ -11,6 +11,8 @@ const INTERVENTIONS: [string, string, string][] = [
   ['weather', 'Storm', 'Forces a storm.'],
   ['wildlife', 'Release wolves', 'Four wolves appear near the camera centre.'],
   ['remove_resources', 'Remove resources', 'Clears every resource node near the camera centre.'],
+  ['arm_t1', 'Arm survivors (salvage)', 'Everyone near the camera centre receives random tier-1 weapons, ammunition and armour.'],
+  ['arm_t3', 'Arm survivors (military)', 'Everyone near the camera centre receives random tier-2/3 weapons, ammunition and armour.'],
 ];
 
 export function WorldPanel() {

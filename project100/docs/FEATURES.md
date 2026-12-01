@@ -42,7 +42,7 @@
 - Agent list with filters (independent, faction members, leaders, injured, fighting, talking, building, thinking, dead, by model), full inspector, decision audit with exact prompts and raw responses.
 - Event feed, searchable history archive by person/faction/category, analytics (model comparison, time series, causes of death, production and consumption, inequality, spend, provider health), JSON/CSV exports.
 - Save (manual, autosave, shutdown), load, snapshots, branches from older snapshots, rerun a seed, end experiment, replay from recorded frames without API calls.
-- Sandbox interventions recorded in history and analytics. Optional synthesised sound.
+- Sandbox interventions (shortages, supply caches, disease, earthquakes, storms, wolves, resource removal, arming survivors with salvage or military gear) recorded in history and analytics. Optional synthesised sound.
 - Phone layout (full-screen map, pinch zoom, tap to select, bottom tabs and slide-up panels) and a one-click switch to let phones on the same Wi-Fi watch.
 
 **Items, weapons and the resource chain**
