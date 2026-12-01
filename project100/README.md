@@ -17,6 +17,8 @@ Nothing is scripted. The world supplies terrain, resources, a Rust-like tech tre
 
 ## Quick start
 
+**New here? Follow [docs/SETUP.md](docs/SETUP.md): step-by-step for your PC or for a cloud server you watch from your phone.**
+
 ### Easiest (Windows): one file
 
 1. Get **`Project100.exe`**: download it from the repository's **Releases** page if one has been published, or build it with `npm run build:exe` (it appears in `dist-app/`).
