@@ -69,7 +69,7 @@ export function deliverSpeech(sim: Simulation, speaker: Agent, text: string, add
   sim.counters.messages++;
   sim.remember(speaker, 'episodic', `I said to ${addressee ? sim.nameFor(speaker, addressee.id) : 'those nearby'}: "${text.slice(0, 200)}"`, 3, 'self', addressee ? [addressee.id] : hearers.slice(0, 5));
   if (addressee) for (const id of [speaker.id]) sim.adjustRel(sim.agentById.get(id)!, addressee.id, { familiarity: 3 });
-  sim.say(speaker, text);
+  sim.say(speaker, text, { to: addresseeId, conv: conv.id, heard: hearers.length });
   sim.listeners.message?.(conv.id, msg);
   if (addresseeId && hearers.includes(addresseeId)) speaker.awaitingReplyFrom = addresseeId;
   for (const h of hearers) if (sim.agentById.get(h)?.awaitingReplyFrom === speaker.id) sim.agentById.get(h)!.awaitingReplyFrom = null;

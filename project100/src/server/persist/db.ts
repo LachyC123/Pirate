@@ -140,6 +140,12 @@ export class ExperimentDB {
       .map((r) => ({ conversationId: r.conversation_id, tick: r.tick, speakerId: r.speaker_id, addressee: r.addressee, text: r.text, hearers: JSON.parse(r.hearers) }));
   }
 
+  /** The most recent things said aloud anywhere, oldest first. */
+  recentMessages(limit = 120) {
+    return (this.db.prepare('SELECT * FROM messages ORDER BY id DESC LIMIT ?').all(limit) as any[]).reverse()
+      .map((r) => ({ conv: r.conversation_id as string, tick: r.tick as number, agentId: r.speaker_id as string, to: (r.addressee as string | null) ?? null, text: r.text as string, heard: (JSON.parse(r.hearers) as string[]).length }));
+  }
+
   memoriesFor(agentId: string, limit = 400) {
     return (this.db.prepare('SELECT * FROM memories WHERE agent_id=? ORDER BY id DESC LIMIT ?').all(agentId, limit) as any[])
       .map((r) => ({ id: r.id, tick: r.tick, kind: r.kind, text: r.text, importance: r.importance, source: r.source, consolidated: !!r.consolidated }));

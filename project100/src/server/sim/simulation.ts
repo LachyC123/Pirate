@@ -18,7 +18,7 @@ import { computeTerritory, detectSettlements } from './territory';
 
 export interface SimListeners {
   event?: (e: WorldEvent) => void;
-  speech?: (agentId: string, text: string, kind: 'say' | 'think') => void;
+  speech?: (agentId: string, text: string, kind: 'say' | 'think', meta?: { to?: string | null; conv?: string; heard?: number }) => void;
   fx?: (kind: 'arrow' | 'bullet' | 'hit' | 'death' | 'explosion' | 'throw' | 'rocket' | 'fire', x: number, y: number, x2?: number, y2?: number) => void;
   message?: (conversationId: string, m: { tick: number; speakerId: string; text: string; addressee: string | null; hearers: string[] }) => void;
 }
@@ -186,7 +186,7 @@ export class Simulation {
     if (!a.triggers.includes(reason)) a.triggers.push(reason);
   }
 
-  say(a: Agent, text: string) { this.listeners.speech?.(a.id, text, 'say'); }
+  say(a: Agent, text: string, meta: { to?: string | null; conv?: string; heard?: number } = {}) { this.listeners.speech?.(a.id, text, 'say', meta); }
 
   produced(item: string, q: number) { this.counters.produced[item] = (this.counters.produced[item] ?? 0) + q; }
   consumed(item: string, q: number) { this.counters.consumed[item] = (this.counters.consumed[item] ?? 0) + q; }

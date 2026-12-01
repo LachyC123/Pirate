@@ -45,13 +45,18 @@ export interface State {
   /** Survivor under the mouse pointer on the map (screen position relative to the map). */
   hover: { id: string; x: number; y: number } | null;
   showShortcuts: boolean;
+  /** Recent things said aloud, for the Talk feed. */
+  chat: ChatLine[];
 }
+
+export interface ChatLine { id: number; agentId: string; to: string | null; conv: string | null; text: string; tick: number; heard: number }
+let chatSeq = 0;
 
 const state: State = {
   connected: false, experimentId: null, config: null, world: null, terrain: null, worldVersion: 0,
   nodes: new Map(), nodesVersion: 0, containers: [], structures: [], corpses: [], settlements: [], structVersion: 0,
   agents: [], agentMap: new Map(), groups: [], groupMap: new Map(), territory: null, stats: null, events: [], frame: null,
-  speech: [], fx: [], selected: null, follow: false, view: 'observe', overlays: new Set(['labels', 'settlements', 'health']), showThoughts: false, director: false, focusTile: null, replay: null, hover: null, showShortcuts: false,
+  speech: [], fx: [], selected: null, follow: false, view: 'observe', overlays: new Set(['labels', 'settlements', 'health']), showThoughts: false, director: false, focusTile: null, replay: null, hover: null, showShortcuts: false, chat: [],
 };
 
 let version = 0;
@@ -86,7 +91,7 @@ export function handleMessage(m: ServerMessage) {
   switch (m.t) {
     case 'hello':
       if (m.experimentId !== s.experimentId) {
-        Object.assign(s, { world: null, terrain: null, nodes: new Map(), structures: [], corpses: [], settlements: [], agents: [], agentMap: new Map(), groups: [], groupMap: new Map(), events: [], frame: null, selected: null, territory: null, replay: null });
+        Object.assign(s, { world: null, terrain: null, nodes: new Map(), structures: [], corpses: [], settlements: [], agents: [], agentMap: new Map(), groups: [], groupMap: new Map(), events: [], frame: null, selected: null, territory: null, replay: null, chat: [] });
       }
       if (!helloSeen) s.view = m.experimentId ? 'observe' : 'setup';
       else if (!m.experimentId && s.view === 'observe') s.view = 'setup';
@@ -113,11 +118,15 @@ export function handleMessage(m: ServerMessage) {
       break;
     }
     case 'frame': if (!s.replay?.active) s.frame = { tick: m.tick, agents: m.agents, animals: m.animals, zones: m.zones, at: performance.now() }; break;
+    case 'chat': s.chat = m.lines.map((l) => ({ id: ++chatSeq, ...l })); break;
     case 'speech': {
       if (s.replay?.active) break;
       const now = performance.now();
       s.speech = s.speech.filter((x) => x.until > now && !(x.agentId === m.agentId && x.kind === m.kind));
       s.speech.push({ agentId: m.agentId, text: m.text, kind: m.kind, until: now + (m.kind === 'say' ? 5500 : 4500) + Math.min(4000, m.text.length * 25) });
+      if (m.kind === 'say') {
+        s.chat = [...s.chat.slice(-199), { id: ++chatSeq, agentId: m.agentId, to: m.to ?? null, conv: m.conv ?? null, text: m.text, tick: m.tick, heard: m.heard ?? 0 }];
+      }
       break;
     }
     case 'fx': if (!s.replay?.active) { s.fx.push({ ...m, t: performance.now() }); if (s.fx.length > 80) s.fx.splice(0, s.fx.length - 80); } break;

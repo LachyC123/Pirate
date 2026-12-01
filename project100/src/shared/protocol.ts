@@ -95,7 +95,8 @@ export type ServerMessage =
   | { t: 'nodes'; nodes: NodeView[] }
   | { t: 'containers'; containers: ContainerView[] }
   | { t: 'events'; events: WorldEventView[] }
-  | { t: 'speech'; agentId: string; text: string; tick: number; kind: 'say' | 'think' }
+  | { t: 'chat'; lines: { agentId: string; to: string | null; conv: string; text: string; tick: number; heard: number }[] }
+  | { t: 'speech'; agentId: string; text: string; tick: number; kind: 'say' | 'think'; to?: string | null; conv?: string; heard?: number }
   | { t: 'fx'; kind: 'arrow' | 'bullet' | 'hit' | 'death' | 'explosion' | 'throw' | 'rocket' | 'fire'; x: number; y: number; x2?: number; y2?: number }
   | { t: 'stats'; stats: StatsView }
   | { t: 'agents'; agents: AgentSummary[] }

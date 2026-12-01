@@ -53,6 +53,7 @@ function sendInitial(ws: WebSocket) {
   send({ t: 'territory', ...sim.territory });
   send({ t: 'stats', stats: current.stats() });
   send({ t: 'events', events: current.db.queryEvents({ limit: 150, minImportance: 2 }).reverse() });
+  try { current.db.flush(); send({ t: 'chat', lines: current.db.recentMessages(120) }); } catch { /* history is optional */ }
   send({ t: 'frame', tick: sim.tick, agents: V.agentFrames(sim), animals: V.animalFrames(sim), zones: V.zoneViews(sim) });
 }
 

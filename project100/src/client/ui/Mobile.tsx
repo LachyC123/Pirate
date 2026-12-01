@@ -61,7 +61,7 @@ export function MobileTopBar() {
   );
 }
 
-type Sheet = null | 'people' | 'events' | 'groups' | 'layers' | 'agent';
+type Sheet = null | 'people' | 'events' | 'talk' | 'groups' | 'layers' | 'agent';
 
 /** Phone layout of the observer: full-screen world, bottom tabs, slide-up sheets. */
 export function MobileObserve() {
@@ -124,6 +124,7 @@ export function MobileObserve() {
           <div className="m-sheet-body">
             {sheet === 'people' && <AgentList />}
             {sheet === 'events' && <EventFeed fill />}
+            {sheet === 'talk' && <EventFeed fill initialTab="talk" />}
             {sheet === 'groups' && <WorldPanel />}
             {sheet === 'layers' && <div className="m-layers"><OverlayPanel /><div className="dim" style={{ padding: 12, fontSize: 12 }}>Drag with one finger to pan, pinch to zoom, tap a survivor to select them.</div></div>}
             {sheet === 'agent' && selected && <Inspector id={selected} />}
@@ -133,6 +134,7 @@ export function MobileObserve() {
       <nav className="m-tabs">
         <button className={`m-tab ${!sheet ? 'on' : ''}`} onClick={() => setSheet(null)}><span>🗺</span>Map</button>
         {tab('people', '👥', 'People')}
+        {tab('talk', '💬', 'Talk')}
         {tab('events', '📜', 'Events')}
         {tab('groups', '⚑', 'Groups')}
         {tab('layers', '◫', 'Layers')}

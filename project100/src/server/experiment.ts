@@ -66,7 +66,7 @@ export class Experiment {
       this.db.queueEvent(e);
       this.pendingEvents.push({ id: e.id, tick: e.tick, type: e.type, text: e.text, importance: e.importance, actors: e.actors, x: e.x, y: e.y, data: e.data });
     };
-    sim.listeners.speech = (agentId, text, kind) => this.broadcast({ t: 'speech', agentId, text, tick: sim.tick, kind });
+    sim.listeners.speech = (agentId, text, kind, meta) => this.broadcast({ t: 'speech', agentId, text, tick: sim.tick, kind, ...(meta ?? {}) });
     sim.listeners.fx = (kind, x, y, x2, y2) => this.broadcast({ t: 'fx', kind, x, y, x2, y2 });
     sim.listeners.message = (conversationId, m) => this.db.queueMessage({ conversationId, ...m });
     this.cognition.onRecord = (r) => this.db.queueDecision(r);

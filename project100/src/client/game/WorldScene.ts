@@ -559,11 +559,26 @@ export class WorldScene extends Phaser.Scene {
     for (const [id, r] of this.animalSprites) if (!seen.has(id)) { r.img.destroy(); this.animalSprites.delete(id); }
   }
 
+  private bubbleLines?: Phaser.GameObjects.Graphics;
+
+  /**
+   * Speech and thought bubbles laid out so they never overlap: the most important bubbles are
+   * placed first (the selected person, then the newest), each later one moves up out of the way,
+   * and a thin line ties a moved bubble back to its speaker. Each bubble starts with the speaker's
+   * name so it still reads correctly when it has moved. The Talk feed has the full history.
+   */
   private updateBubbles() {
     const s = store.get();
     const now = performance.now();
-    const zoom = this.cameras.main.zoom;
-    const active = new Set<string>();
+    const cam = this.cameras.main;
+    const zoom = cam.zoom;
+    const view = cam.worldView;
+    if (!this.bubbleLines) this.bubbleLines = this.add.graphics().setDepth(1_899_999);
+    const lines = this.bubbleLines;
+    lines.clear();
+    const maxShown = cam.width < 600 ? 5 : 9;
+    type Cand = { key: string; sp: (typeof s.speech)[number]; a: AgentSprite; pri: number };
+    const cands: Cand[] = [];
     for (const sp of s.speech) {
       if (sp.until < now) continue;
       if (sp.kind === 'think' && !(s.showThoughts || s.selected === sp.agentId)) continue;
@@ -571,26 +586,50 @@ export class WorldScene extends Phaser.Scene {
       if (zoom < 0.9 && s.selected !== sp.agentId && !s.showThoughts) continue;
       const a = this.agentSprites.get(sp.agentId);
       if (!a) continue;
-      const key = sp.agentId + sp.kind;
-      active.add(key);
+      if (a.x < view.x - 40 || a.x > view.right + 40 || a.y < view.y - 20 || a.y > view.bottom + 200) continue;
+      cands.push({ key: sp.agentId + sp.kind, sp, a, pri: (s.selected === sp.agentId ? 1e9 : 0) + (sp.kind === 'say' ? 1e6 : 0) + sp.until });
+    }
+    cands.sort((p, q) => q.pri - p.pri);
+    const shown = cands.slice(0, maxShown);
+    const active = new Set(shown.map((c) => c.key));
+    for (const [k, b] of this.bubbles) if (!active.has(k)) { b.destroy(); this.bubbles.delete(k); }
+    const narrow = cam.width < 600; // phones: smaller, shorter bubbles; the Talk tab has the full text
+    const sc = Math.max(0.4, (narrow ? 1.0 : 1.4) / zoom);
+    const maxChars = narrow ? 90 : 140;
+    const placed: { l: number; r: number; t: number; b: number }[] = [];
+    const gap = 3 * sc;
+    for (const { key, sp, a } of shown) {
       let b = this.bubbles.get(key);
-      const text = sp.kind === 'think' ? `💭 ${sp.text.slice(0, 160)}${sp.text.length > 160 ? '…' : ''}` : sp.text.slice(0, 220) + (sp.text.length > 220 ? '…' : '');
+      const name = s.agentMap.get(sp.agentId)?.name ?? '';
+      const body = sp.text.length > maxChars ? sp.text.slice(0, maxChars - 2).replace(/\s+\S*$/, '') + '…' : sp.text;
+      const text = sp.kind === 'think' ? `💭 ${name}: ${body}` : `${name}: ${body}`;
+      const fresh = !b;
       if (!b) {
         b = this.add.text(0, 0, '', {
           fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: sp.kind === 'think' ? '#c9d6ff' : '#1d1a16',
-          backgroundColor: sp.kind === 'think' ? 'rgba(20,28,48,0.88)' : 'rgba(250,245,232,0.95)', padding: { x: 6, y: 4 }, wordWrap: { width: 190 },
+          backgroundColor: sp.kind === 'think' ? 'rgba(20,28,48,0.9)' : 'rgba(250,245,232,0.96)', padding: { x: 6, y: 4 }, wordWrap: { width: narrow ? 150 : 170 },
         }).setOrigin(0.5, 1).setDepth(1_900_000).setResolution(2);
         this.bubbles.set(key, b);
       }
       if (b.text !== text) b.setText(text);
-      const sc = Math.max(0.5, 1.4 / zoom);
       b.setScale(sc);
+      const w = b.width * sc, h = b.height * sc;
       const labelLift = a.label.visible ? 14 / zoom * 1.6 : 0;
-      const stackLift = sp.kind === 'say' && active.has(sp.agentId + 'think') && this.bubbles.has(sp.agentId + 'think') ? this.bubbles.get(sp.agentId + 'think')!.height * this.bubbles.get(sp.agentId + 'think')!.scaleY + 3 : 0;
-      b.setPosition(a.x, a.y - 29 - labelLift - stackLift);
-      b.setAlpha(Math.min(1, (sp.until - now) / 600));
+      const ax = a.x, ay = a.y - 29 - labelLift;
+      // move up past anything already placed that it would cover
+      let bottom = ay;
+      for (let guard = 0; guard < 12; guard++) {
+        const hit = placed.find((r) => ax - w / 2 < r.r + gap && ax + w / 2 > r.l - gap && bottom - h < r.b + gap && bottom > r.t - gap);
+        if (!hit) break;
+        bottom = hit.t - gap;
+      }
+      placed.push({ l: ax - w / 2, r: ax + w / 2, t: bottom - h, b: bottom });
+      const y = fresh ? bottom : b.y + (bottom - b.y) * 0.35; // ease, so bubbles do not jump about
+      b.setPosition(ax, y);
+      const alpha = Math.min(1, (sp.until - now) / 600);
+      b.setAlpha(alpha);
+      if (ay - y > 6 * sc) lines.lineStyle(Math.max(1, sc), sp.kind === 'think' ? 0x9fb3e0 : 0xf5efdf, 0.75 * alpha).lineBetween(ax, y, ax, ay);
     }
-    for (const [k, b] of this.bubbles) if (!active.has(k)) { b.destroy(); this.bubbles.delete(k); }
   }
 
   private updateFx() {
