@@ -19,7 +19,7 @@ Nothing is scripted. The world supplies terrain, resources, needs, physical acti
 
 ### Easiest (Windows): one file
 
-1. Download **`Project100.exe`** from the repository's **Releases** page.
+1. Get **`Project100.exe`**: download it from the repository's **Releases** page if one has been published, or build it with `npm run build:exe` (it appears in `dist-app/`).
 2. Double-click it. If Windows says "Windows protected your PC", click **More info → Run anyway** (the app is not signed with a paid certificate).
 3. Your browser opens at **http://localhost:8100**. Keep the black window open while it runs; closing it saves and stops the simulation.
 4. On the setup screen, paste an API key under **1 · Connect an AI**, press **Test** next to a model, and press **Begin** — or pick **Offline demo (mock AI)** to try it free with no key.
