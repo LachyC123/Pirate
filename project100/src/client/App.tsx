@@ -1,0 +1,112 @@
+import { useEffect, useState } from 'react';
+import { store, useStore } from './store';
+import { control } from './net';
+import { PhaserView } from './ui/PhaserView';
+import { AgentList } from './ui/AgentList';
+import { Inspector } from './ui/Inspector';
+import { EventFeed } from './ui/EventFeed';
+import { Setup } from './ui/Setup';
+import { Experiments } from './ui/Experiments';
+import { History } from './ui/History';
+import { Analytics } from './ui/Analytics';
+import { WorldPanel } from './ui/WorldPanel';
+import { OverlayPanel, Minimap, ReplayBar } from './ui/WorldWidgets';
+
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
+
+function TopBar() {
+  const stats = useStore((s) => s.stats);
+  const view = useStore((s) => s.view);
+  const connected = useStore((s) => s.connected);
+  const exp = useStore((s) => s.experimentId);
+  const config = useStore((s) => s.config);
+  const [toast, setToast] = useState<string | null>(null);
+  const api = stats?.api;
+  const say = (m: string) => { setToast(m); setTimeout(() => setToast(null), 3500); };
+  const nav = (v: typeof view) => store.set({ view: v });
+  const hasLLM = config?.groups.some((g) => g.controller === 'llm' && g.count > 0);
+  const weatherIcon: Record<string, string> = { clear: '☀', cloudy: '☁', rain: '🌧', storm: '⛈', fog: '🌫' };
+  return (
+    <div className="topbar">
+      <div className="brand">PROJECT 100 <small>{config ? config.name : 'autonomous civilization experiment'}</small></div>
+      {stats && exp && (
+        <>
+          <div className="clock" title="In-world time">{stats.darkness > 0.5 ? '☾' : weatherIcon[stats.weather] ?? '☀'} {stats.timeLabel}</div>
+          <div className="chips">
+            <span className="chip good" title="Living agents">Alive <b>{stats.alive}</b></span>
+            <span className="chip bad" title="Permanent deaths">Dead <b>{stats.dead}</b></span>
+            <span className="chip info" title="Organisations founded by agents">Factions <b>{stats.factions}</b></span>
+            <span className="chip" title="Clusters of shelters and facilities">Settlements <b>{stats.settlements}</b></span>
+            {hasLLM && api && (
+              <span className={`chip ${api.status === 'provider down' || api.status === 'budget reached' ? 'bad' : api.status === 'degraded' ? 'warn' : 'good'}`} title={`Requests ${api.requests} · in flight ${api.inFlight} · queued ${api.queued} · failures ${api.failures} · invalid ${api.invalid} · tokens ${api.inputTokens.toLocaleString()} in / ${api.outputTokens.toLocaleString()} out · avg latency ${(api.avgLatencyMs / 1000).toFixed(1)}s · reserved $${api.reservedUsd.toFixed(3)}`}>
+                <span className="dot" style={{ background: api.status === 'active' ? 'var(--good)' : api.status === 'idle' ? 'var(--dim)' : 'var(--bad)' }} />
+                AI <b>{api.status}</b> · {api.inFlight} in flight · <b>${api.costUsd.toFixed(2)}</b> / ${api.budgetUsd.toFixed(0)}
+              </span>
+            )}
+            {stats.timeMode === 'fair' && stats.blockedOnCognition > 0 && <span className="chip think" title="Fair-time mode: the world clock waits while agents are thinking">⏳ waiting on <b>{stats.blockedOnCognition}</b> mind{stats.blockedOnCognition > 1 ? 's' : ''}</span>}
+            {stats.interventions > 0 && <span className="chip warn" title="Observer interventions recorded in history">Interventions <b>{stats.interventions}</b></span>}
+          </div>
+          <div className="controls">
+            <button className={`btn ${stats.running ? '' : 'primary'}`} disabled={!!stats.ended} onClick={() => control(stats.running ? 'pause' : 'resume')}>{stats.running ? '❚❚ Pause' : '▶ Resume'}</button>
+            <div className="seg" title="Simulation speed">
+              {SPEEDS.map((sp) => <button key={sp} className={stats.speed === sp ? 'on' : ''} onClick={() => control('speed', sp)}>{sp < 1 ? `${sp}` : sp}×</button>)}
+            </div>
+            <button className="btn" title="Save a named snapshot" onClick={async () => { const r = await control('save'); say(`Saved snapshot #${(r as any).snapshotId}`); }}>💾</button>
+          </div>
+        </>
+      )}
+      {!exp && <div className="spacer" />}
+      <div className="nav">
+        {exp && <button className={`btn ghost ${view === 'observe' ? 'active' : ''}`} onClick={() => nav('observe')}>World</button>}
+        {exp && <button className={`btn ghost ${view === 'history' ? 'active' : ''}`} onClick={() => nav('history')}>History</button>}
+        {exp && <button className={`btn ghost ${view === 'analytics' ? 'active' : ''}`} onClick={() => nav('analytics')}>Analytics</button>}
+        <button className={`btn ghost ${view === 'experiments' ? 'active' : ''}`} onClick={() => nav('experiments')}>Experiments</button>
+        <button className={`btn ${view === 'setup' ? 'active' : ''}`} onClick={() => nav('setup')}>＋ New</button>
+      </div>
+      {!connected && <span className="chip bad">Disconnected — retrying…</span>}
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+function Observe() {
+  const selected = useStore((s) => s.selected);
+  const stats = useStore((s) => s.stats);
+  const replay = useStore((s) => s.replay);
+  const world = useStore((s) => s.world);
+  return (
+    <div className={`observe ${selected ? '' : 'no-inspector'}`}>
+      <div className="sidebar"><AgentList /></div>
+      <div className="center">
+        <div className="world">
+          <PhaserView />
+          {!world && <div className="loading" style={{ position: 'absolute', inset: 0 }}>Generating world…</div>}
+          {stats?.pausedReason && <div className="banner">{stats.pausedReason}{stats.pausedReason.includes('Paused automatically') && <> &nbsp;<button className="btn sm" onClick={() => control('retry_providers')}>Retry provider</button> <button className="btn sm" onClick={() => control('fallback', true)}>Enable traditional-AI fallback</button></>}</div>}
+          {!stats?.pausedReason && stats && !stats.running && !stats.ended && !replay?.active && <div className="banner info">Paused — press ▶ Resume to let the world run.</div>}
+          <div className="floating world-hint">Drag to pan · scroll to zoom · click a survivor · double-click to follow · <span className="kbd">F</span> follow · <span className="kbd">Esc</span> deselect</div>
+          <OverlayPanel />
+          <Minimap />
+          <ReplayBar />
+        </div>
+        <EventFeed />
+      </div>
+      <div className="rightbar">{selected ? <Inspector id={selected} /> : <WorldPanel />}</div>
+    </div>
+  );
+}
+
+export function App() {
+  const view = useStore((s) => s.view);
+  const exp = useStore((s) => s.experimentId);
+  useEffect(() => { if (!exp && view === 'observe') store.set({ view: 'setup' }); }, [exp, view]);
+  return (
+    <div className="app">
+      <TopBar />
+      {view === 'observe' && exp && <Observe />}
+      {view === 'setup' && <Setup />}
+      {view === 'experiments' && <Experiments />}
+      {view === 'history' && <History />}
+      {view === 'analytics' && <Analytics />}
+    </div>
+  );
+}

@@ -1,0 +1,635 @@
+import Phaser from 'phaser';
+import { store, type Overlay } from '../store';
+import { art } from './art';
+import { TILE, CHAR_W, CHAR_H, CHAR_COLS, CHAR_ROWS, ANIMAL_FRAME, ANIMAL_COLS } from './art/contract';
+import { STRUCTURES } from '../../shared/catalog';
+import { FLAG_BLEEDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_TALKING, type AgentFrame } from '../../shared/protocol';
+import { T } from '../../shared/catalog';
+
+const CHUNK = 32;
+const FLAT = new Set(['farm_plot', 'meeting_area']);
+
+/** Shared camera info for the React minimap. */
+export const cameraView = { x: 0, y: 0, w: 0, h: 0, zoom: 1 };
+export const sceneRef: { scene: WorldScene | null } = { scene: null };
+
+interface AgentSprite {
+  c: Phaser.GameObjects.Container;
+  body: Phaser.GameObjects.Image;
+  held: Phaser.GameObjects.Image;
+  marker: Phaser.GameObjects.Graphics;
+  label: Phaser.GameObjects.Text;
+  status: Phaser.GameObjects.Text;
+  x: number; y: number; tx: number; ty: number;
+  frame: AgentFrame;
+  heldKey: string;
+  markerKey: string;
+}
+
+export class WorldScene extends Phaser.Scene {
+  private chunkImages: Phaser.GameObjects.Image[] = [];
+  private nodeSprites = new Map<number, Phaser.GameObjects.Image>();
+  private structSprites = new Map<string, { img: Phaser.GameObjects.Image; key: string; label?: Phaser.GameObjects.Text }>();
+  private containerSprites = new Map<string, Phaser.GameObjects.Image>();
+  private corpseSprites = new Map<string, Phaser.GameObjects.Image>();
+  private agentSprites = new Map<string, AgentSprite>();
+  private animalSprites = new Map<string, { img: Phaser.GameObjects.Image; x: number; y: number }>();
+  private bubbles = new Map<string, Phaser.GameObjects.Text>();
+  private overlay!: Phaser.GameObjects.Graphics;
+  private overlayTexts: Phaser.GameObjects.Text[] = [];
+  private night!: Phaser.GameObjects.RenderTexture;
+  private lightImg!: Phaser.GameObjects.Image;
+  private fog!: Phaser.GameObjects.Rectangle;
+  private rain!: Phaser.GameObjects.Particles.ParticleEmitter;
+  private glints: Phaser.GameObjects.Image[] = [];
+  private fxLayer!: Phaser.GameObjects.Graphics;
+  private selRing!: Phaser.GameObjects.Graphics;
+  private versions = { world: -1, nodes: -1, struct: -1 };
+  private lastOverlay = 0;
+  private overlayKey = '';
+  private drag: { x: number; y: number; sx: number; sy: number; moved: boolean } | null = null;
+  private lastFocus = 0;
+  private animClock = 0;
+  private lastFxIndex = 0;
+  private perception: { agentId: string; explored: Uint8Array | null; at: number } | null = null;
+
+  constructor() { super('world'); }
+
+  create() {
+    sceneRef.scene = this;
+    this.cameras.main.setBackgroundColor('#0d1b2a');
+    this.makeBaseTextures();
+    this.overlay = this.add.graphics().setDepth(2_000_000);
+    this.fxLayer = this.add.graphics().setDepth(1_500_000);
+    this.selRing = this.add.graphics().setDepth(5);
+    const { width, height } = this.scale;
+    this.night = this.add.renderTexture(0, 0, width, height).setScrollFactor(0).setOrigin(0).setDepth(1_800_000);
+    this.lightImg = this.make.image({ x: 0, y: 0, key: 'light', add: false });
+    this.fog = this.add.rectangle(0, 0, width, height, 0xc8d0d8, 0).setScrollFactor(0).setOrigin(0).setDepth(1_790_000);
+    this.rain = this.add.particles(0, 0, 'raindrop', {
+      x: { min: 0, max: width }, y: -20, lifespan: 700, speedY: { min: 520, max: 680 }, speedX: { min: -90, max: -60 },
+      quantity: 3, frequency: 20, alpha: { start: 0.55, end: 0.2 }, emitting: false,
+    }).setScrollFactor(0).setDepth(1_850_000);
+    for (let i = 0; i < 70; i++) this.glints.push(this.add.image(0, 0, 'glint0').setVisible(false).setDepth(-900).setAlpha(0.8));
+    this.scale.on('resize', (s: Phaser.Structs.Size) => {
+      this.night.resize(s.width, s.height);
+      this.fog.setSize(s.width, s.height);
+      (this.rain as any).setConfig?.({});
+    });
+    this.setupInput();
+  }
+
+  private makeBaseTextures() {
+    const light = document.createElement('canvas');
+    light.width = light.height = 128;
+    const g = light.getContext('2d')!;
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.45, 'rgba(255,255,255,0.75)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+    this.textures.addCanvas('light', light);
+    const drop = document.createElement('canvas'); drop.width = 1; drop.height = 7;
+    const dg = drop.getContext('2d')!; dg.fillStyle = 'rgba(190,210,255,0.9)'; dg.fillRect(0, 0, 1, 7);
+    this.textures.addCanvas('raindrop', drop);
+    for (let f = 0; f < 4; f++) this.textures.addCanvas('glint' + f, art.drawWaterGlint(f));
+  }
+
+  private tex(key: string, make: () => HTMLCanvasElement): string {
+    if (!this.textures.exists(key)) this.textures.addCanvas(key, make());
+    return key;
+  }
+
+  private sheet(key: string, make: () => HTMLCanvasElement, fw: number, fh: number, cols: number, rows: number): string {
+    if (!this.textures.exists(key)) {
+      const t = this.textures.addCanvas(key, make())!;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) t.add(`${r}_${c}`, 0, c * fw, r * fh, fw, fh);
+    }
+    return key;
+  }
+
+  // ------------------------------------------------------------------ input
+
+  private setupInput() {
+    const cam = this.cameras.main;
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => { this.drag = { x: p.x, y: p.y, sx: cam.scrollX, sy: cam.scrollY, moved: false }; });
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (!this.drag || !p.isDown) return;
+      const dx = p.x - this.drag.x, dy = p.y - this.drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) { this.drag.moved = true; store.set({ follow: false }); }
+      if (this.drag.moved) cam.setScroll(this.drag.sx - dx / cam.zoom, this.drag.sy - dy / cam.zoom);
+    });
+    this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
+      if (this.drag && !this.drag.moved) this.pick(p.worldX, p.worldY, p.event instanceof MouseEvent && p.event.detail >= 2);
+      this.drag = null;
+    });
+    this.input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
+      const before = cam.getWorldPoint(p.x, p.y);
+      const z = Phaser.Math.Clamp(cam.zoom * (dy > 0 ? 0.87 : 1.15), 0.35, 6);
+      cam.setZoom(z);
+      const after = cam.getWorldPoint(p.x, p.y);
+      cam.scrollX += before.x - after.x; cam.scrollY += before.y - after.y;
+    });
+    const keys = this.input.keyboard?.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,F,ESC') as Record<string, Phaser.Input.Keyboard.Key> | undefined;
+    if (keys) {
+      keys.F.on('down', () => { const s = store.get(); if (s.selected) store.set({ follow: !s.follow }); });
+      keys.ESC.on('down', () => store.set({ selected: null, follow: false }));
+      this.events.on('update', (_t: number, dt: number) => {
+        const sp = (dt / 1000) * 500 / cam.zoom;
+        if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+        let mx = 0, my = 0;
+        if (keys.A.isDown || keys.LEFT.isDown) mx -= sp;
+        if (keys.D.isDown || keys.RIGHT.isDown) mx += sp;
+        if (keys.W.isDown || keys.UP.isDown) my -= sp;
+        if (keys.S.isDown || keys.DOWN.isDown) my += sp;
+        if (mx || my) { cam.scrollX += mx; cam.scrollY += my; store.set({ follow: false }); }
+      });
+    }
+  }
+
+  private pick(wx: number, wy: number, dbl: boolean) {
+    let best: string | null = null, bd = 18;
+    for (const [id, a] of this.agentSprites) {
+      const d = Math.hypot(a.x - wx, a.y - 10 - wy);
+      if (d < bd) { bd = d; best = id; }
+    }
+    if (best) store.set({ selected: best, follow: dbl ? true : store.get().follow && store.get().selected === best });
+    else store.set({ selected: null, follow: false });
+  }
+
+  focusOn(x: number, y: number) { this.cameras.main.pan(x * TILE, y * TILE, 450, 'Sine.easeInOut'); }
+
+  // ------------------------------------------------------------------ main update
+
+  update(time: number, dt: number) {
+    const s = store.get();
+    this.animClock = time;
+    if (s.worldVersion !== this.versions.world) this.buildWorld();
+    if (!s.world) return;
+    if (s.nodesVersion !== this.versions.nodes) this.syncNodes();
+    if (s.structVersion !== this.versions.struct) this.syncStructures();
+    this.updateAgents(dt);
+    this.updateAnimals(dt);
+    this.updateBubbles();
+    this.updateFx();
+    this.updateCampfires(time);
+    this.updateCamera();
+    this.updateLighting();
+    this.updateGlints(time);
+    if (time - this.lastOverlay > 900 || this.overlayKey !== [...s.overlays].join(',') + s.selected) { this.lastOverlay = time; this.overlayKey = [...s.overlays].join(',') + s.selected; this.drawOverlays(); }
+    if (s.focusTile && s.focusTile.at !== this.lastFocus) { this.lastFocus = s.focusTile.at; this.focusOn(s.focusTile.x, s.focusTile.y); }
+    const cam = this.cameras.main;
+    cameraView.x = cam.worldView.x / TILE; cameraView.y = cam.worldView.y / TILE; cameraView.w = cam.worldView.width / TILE; cameraView.h = cam.worldView.height / TILE; cameraView.zoom = cam.zoom;
+  }
+
+  private buildWorld() {
+    const s = store.get();
+    this.versions.world = s.worldVersion;
+    for (const c of this.chunkImages) c.destroy();
+    this.chunkImages = [];
+    for (const m of [this.nodeSprites, this.containerSprites, this.corpseSprites]) { for (const v of m.values()) v.destroy(); m.clear(); }
+    for (const v of this.structSprites.values()) { v.img.destroy(); v.label?.destroy(); }
+    this.structSprites.clear();
+    for (const a of this.agentSprites.values()) a.c.destroy();
+    this.agentSprites.clear();
+    for (const a of this.animalSprites.values()) a.img.destroy();
+    this.animalSprites.clear();
+    this.versions.nodes = -1; this.versions.struct = -1;
+    if (!s.world || !s.terrain) return;
+    const { width, height, seed } = s.world;
+    let seedNum = 0; for (const ch of seed) seedNum = (seedNum * 31 + ch.charCodeAt(0)) >>> 0;
+    for (let cy = 0; cy < Math.ceil(height / CHUNK); cy++) for (let cx = 0; cx < Math.ceil(width / CHUNK); cx++) {
+      const tw = Math.min(CHUNK, width - cx * CHUNK), th = Math.min(CHUNK, height - cy * CHUNK);
+      const canvas = document.createElement('canvas');
+      canvas.width = tw * TILE; canvas.height = th * TILE;
+      art.renderTerrainChunk(canvas.getContext('2d')!, s.terrain, width, height, cx * CHUNK, cy * CHUNK, tw, th, seedNum);
+      const key = `chunk_${s.experimentId}_${cx}_${cy}_${s.worldVersion}`;
+      if (this.textures.exists(key)) this.textures.remove(key);
+      this.textures.addCanvas(key, canvas);
+      this.chunkImages.push(this.add.image(cx * CHUNK * TILE, cy * CHUNK * TILE, key).setOrigin(0).setDepth(-1000));
+    }
+    const cam = this.cameras.main;
+    cam.setBounds(-200, -200, width * TILE + 400, height * TILE + 400);
+    cam.setZoom(2);
+    cam.centerOn((width * TILE) / 2, (height * TILE) / 2);
+  }
+
+  private syncNodes() {
+    const s = store.get();
+    this.versions.nodes = s.nodesVersion;
+    for (const n of s.nodes.values()) {
+      const state = n.a >= Math.max(1, n.m * 0.6) ? 'full' : n.a >= 1 ? 'partial' : 'empty';
+      const variant = n.id % 4;
+      const key = this.tex(`node_${n.k}_${state}_${variant}`, () => art.drawNode(n.k, state, variant));
+      let img = this.nodeSprites.get(n.id);
+      if (!img) {
+        img = this.add.image(n.x * TILE + 8, n.y * TILE + 16, key).setOrigin(0.5, 1).setDepth((n.y + 1) * TILE - 2);
+        this.nodeSprites.set(n.id, img);
+      } else if (img.texture.key !== key) img.setTexture(key);
+    }
+  }
+
+  private syncStructures() {
+    const s = store.get();
+    this.versions.struct = s.structVersion;
+    const seen = new Set<string>();
+    for (const st of s.structures) {
+      seen.add(st.id);
+      const color = st.group ? s.groupMap.get(st.group)?.color : undefined;
+      const prog = st.complete ? 4 : Math.floor(st.progress * 4);
+      const crop = st.crop === undefined ? '' : st.crop < 0 ? 'e' : Math.min(4, Math.floor(st.crop * 4));
+      const key = `st_${st.type}_${st.complete ? 1 : 0}_${prog}_${st.lit ? 1 : 0}_${crop}_${color ?? ''}_0`;
+      this.tex(key, () => art.drawStructure(st.type, st.w, st.h, { complete: st.complete, progress: st.progress, lit: st.lit, crop: st.crop, color, frame: 0 }));
+      let rec = this.structSprites.get(st.id);
+      const depth = FLAT.has(st.type) ? -500 + st.y : (st.y + st.h) * TILE - 1;
+      if (!rec) {
+        const img = this.add.image(st.x * TILE, (st.y + st.h) * TILE, key).setOrigin(0, 1).setDepth(depth);
+        img.setData('struct', st);
+        rec = { img, key };
+        this.structSprites.set(st.id, rec);
+      } else if (rec.key !== key) { rec.img.setTexture(key); rec.key = key; }
+      rec.img.setData('struct', st);
+      rec.img.setData('baseKey', key.slice(0, -2));
+      rec.img.setAlpha(st.hp < st.maxHp * 0.35 && st.complete ? 0.8 : 1);
+      if (st.label && (st.type === 'banner' || st.type === 'grave')) {
+        if (!rec.label) rec.label = this.add.text(0, 0, '', { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: '#f4ead5', stroke: '#1a1410', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(1_200_000).setResolution(2);
+        rec.label.setText(st.label).setPosition(st.x * TILE + st.w * 8, st.y * TILE - 18);
+      }
+    }
+    for (const [id, rec] of this.structSprites) if (!seen.has(id)) { rec.img.destroy(); rec.label?.destroy(); this.structSprites.delete(id); }
+    // containers
+    const cseen = new Set<string>();
+    for (const c of s.containers) {
+      cseen.add(c.id);
+      const key = this.tex(`cont_${c.kind}_${c.empty ? 1 : 0}`, () => art.drawContainer(c.kind, c.empty));
+      let img = this.containerSprites.get(c.id);
+      if (!img) { img = this.add.image(c.x * TILE + 8, c.y * TILE + 16, key).setOrigin(0.5, 1).setDepth((c.y + 1) * TILE - 3); this.containerSprites.set(c.id, img); }
+      else if (img.texture.key !== key) img.setTexture(key);
+    }
+    for (const [id, img] of this.containerSprites) if (!cseen.has(id)) { img.destroy(); this.containerSprites.delete(id); }
+    // corpses
+    const kseen = new Set<string>();
+    for (const c of s.corpses) {
+      kseen.add(c.id);
+      if (this.corpseSprites.has(c.id)) continue;
+      const ag = s.agentMap.get(c.agentId);
+      const sheetKey = this.charSheet(c.agentId, ag?.appearance);
+      const img = this.add.image(c.x * TILE, c.y * TILE + 2, sheetKey, '0_8').setOrigin(0.5, (CHAR_H - 4) / CHAR_H).setDepth(c.y * TILE - 4);
+      this.corpseSprites.set(c.id, img);
+    }
+    for (const [id, img] of this.corpseSprites) if (!kseen.has(id)) { img.destroy(); this.corpseSprites.delete(id); }
+  }
+
+  private updateCampfires(time: number) {
+    const frame = Math.floor(time / 140) % 4;
+    for (const rec of this.structSprites.values()) {
+      const st = rec.img.getData('struct');
+      if (!st || !((st.type === 'campfire' && st.lit) || (st.type === 'banner' && st.complete))) continue;
+      const color = st.group ? store.get().groupMap.get(st.group)?.color : undefined;
+      const base = rec.img.getData('baseKey') as string;
+      const key = `${base}_${frame}`;
+      this.tex(key, () => art.drawStructure(st.type, st.w, st.h, { complete: st.complete, progress: st.progress, lit: st.lit, crop: st.crop, color, frame }));
+      if (rec.img.texture.key !== key) rec.img.setTexture(key);
+    }
+  }
+
+  private charSheet(id: string, appearance: any): string {
+    const ap = appearance ?? { skin: 1, hair: 1, hairStyle: 0, shirt: 0, pants: 0, build: 1, accessory: 0 };
+    const k = `char_${ap.skin}${ap.hair}${ap.hairStyle}_${ap.shirt}_${ap.pants}${ap.build}${ap.accessory}`;
+    void id;
+    return this.sheet(k, () => art.drawCharacterSheet(ap), CHAR_W, CHAR_H, CHAR_COLS, CHAR_ROWS);
+  }
+
+  // ------------------------------------------------------------------ agents
+
+  private updateAgents(dt: number) {
+    const s = store.get();
+    const frame = s.frame;
+    if (!frame) return;
+    const seen = new Set<string>();
+    const k = Math.min(1, dt / 1000 * 9);
+    for (const f of frame.agents) {
+      seen.add(f.id);
+      let a = this.agentSprites.get(f.id);
+      const summary = s.agentMap.get(f.id);
+      if (!a) {
+        const sheetKey = this.charSheet(f.id, summary?.appearance);
+        const body = this.add.image(0, 0, sheetKey, '0_0').setOrigin(0.5, (CHAR_H - 2) / CHAR_H);
+        const held = this.add.image(0, 0, '__DEFAULT').setVisible(false);
+        const marker = this.add.graphics();
+        const label = this.add.text(0, 0, summary?.name ?? f.id, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '10px', color: '#ffffff', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
+        const status = this.add.text(0, 0, '', { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: '#ffe08a', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
+        const c = this.add.container(f.x * TILE, f.y * TILE, [marker, body, held, label, status]);
+        a = { c, body, held, marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
+        this.agentSprites.set(f.id, a);
+      }
+      a.frame = f;
+      a.tx = f.x * TILE; a.ty = f.y * TILE;
+      if (Math.hypot(a.tx - a.x, a.ty - a.y) > TILE * 4) { a.x = a.tx; a.y = a.ty; }
+      a.x += (a.tx - a.x) * k; a.y += (a.ty - a.y) * k;
+      const moving = Math.hypot(a.tx - a.x, a.ty - a.y) > 0.6;
+      const anim = f.a === 'walk' || (moving && f.a !== 'sleep' && f.a !== 'attack' && f.a !== 'work' && f.a !== 'build') ? 'walk' : f.a;
+      const t = this.animClock;
+      let col = 0, row = f.f;
+      if (anim === 'walk') col = 1 + (Math.floor(t / 160 + a.x * 0.01) % 2);
+      else if (anim === 'work' || anim === 'build' || anim === 'eat') col = 3 + (Math.floor(t / 260) % 2);
+      else if (anim === 'attack') col = 5 + (Math.floor(t / 130) % 2);
+      else if (anim === 'sleep') { col = 7; row = 0; }
+      a.body.setFrame(`${row}_${col}`);
+      const bob = anim === 'idle' || anim === 'talk' ? Math.round(Math.sin(t / 420 + a.x) * 0.6) : 0;
+      a.body.y = bob;
+      // held item
+      const heldItem = anim === 'sleep' ? undefined : f.w;
+      const hk = heldItem ? `held_${heldItem}` : '';
+      if (hk !== a.heldKey) {
+        a.heldKey = hk;
+        const cnv = heldItem ? art.drawHeldItem(heldItem) : null;
+        if (cnv) { this.tex(hk, () => cnv); a.held.setTexture(hk).setVisible(true); } else a.held.setVisible(false);
+      }
+      if (a.held.visible) {
+        const swing = anim === 'work' || anim === 'build' ? Math.sin(t / 90) * 0.9 : anim === 'attack' ? Math.sin(t / 60) * 1.1 : 0;
+        const side = f.f === 1 ? -1 : 1;
+        a.held.setPosition(side * 6, -9 + bob).setFlipX(f.f === 1).setRotation(side * (0.2 + swing)).setDepth(0);
+        a.c.sendToBack(a.marker);
+        if (f.f === 3) a.c.moveDown(a.held); else a.c.bringToTop(a.held);
+      }
+      // group marker + leader crown
+      const group = f.g ? s.groupMap.get(f.g) : undefined;
+      const mk = `${group?.color ?? ''}_${f.s && (f.s & FLAG_LEADER) ? 1 : 0}_${s.selected === f.id ? 1 : 0}`;
+      if (mk !== a.markerKey) {
+        a.markerKey = mk;
+        a.marker.clear();
+        if (s.selected === f.id) { a.marker.lineStyle(1.5, 0xffe08a, 1).strokeEllipse(0, 0, 18, 8); }
+        if (group) {
+          const col = Phaser.Display.Color.HexStringToColor(group.color).color;
+          a.marker.fillStyle(col, 0.9).fillEllipse(0, 0, 14, 5);
+          if (f.s && (f.s & FLAG_LEADER)) {
+            a.marker.fillStyle(0xffd54a, 1).fillRect(-3, -27, 7, 3).fillRect(-3, -29, 1, 2).fillRect(0, -30, 1, 3).fillRect(3, -29, 1, 2);
+          }
+        }
+      }
+      // status
+      let st = '';
+      if (f.s) {
+        if (f.s & FLAG_SURRENDERED) st = '🏳';
+        else if (f.s & FLAG_FIGHTING) st = '⚔';
+        else if (f.s & FLAG_PENDING) st = '…';
+        else if (f.s & FLAG_TALKING) st = '💬';
+        if (f.s & FLAG_BLEEDING) st += '🩸';
+        if (f.s & FLAG_FALLBACK) st += 'ⓣ';
+      }
+      if (a.status.text !== st) a.status.setText(st);
+      const sel = s.selected === f.id;
+      const labels = s.overlays.has('labels');
+      const zoom = this.cameras.main.zoom;
+      a.label.setVisible(sel || (labels && zoom >= 1.6));
+      a.label.setScale(1 / zoom * 1.6).setPosition(0, -25);
+      a.status.setScale(1 / zoom * 1.6).setPosition(0, a.label.visible ? -25 - 12 / zoom * 1.6 : -25);
+      if (summary && a.label.text !== summary.name) a.label.setText(summary.name);
+      a.label.setColor(sel ? '#ffe08a' : '#ffffff');
+      a.c.setPosition(Math.round(a.x * 2) / 2, Math.round(a.y * 2) / 2);
+      a.c.setDepth(a.y + (anim === 'sleep' ? -6 : 0));
+    }
+    for (const [id, a] of this.agentSprites) if (!seen.has(id)) { a.c.destroy(); this.agentSprites.delete(id); }
+    // selection ring for followed agent drawn via marker; nothing else
+  }
+
+  private updateAnimals(dt: number) {
+    const s = store.get();
+    if (!s.frame) return;
+    const seen = new Set<string>();
+    const k = Math.min(1, dt / 1000 * 8);
+    for (const an of s.frame.animals) {
+      seen.add(an.id);
+      let r = this.animalSprites.get(an.id);
+      const key = this.sheet(`animal_${an.k}`, () => art.drawAnimalSheet(an.k), ANIMAL_FRAME, ANIMAL_FRAME, ANIMAL_COLS, 4);
+      if (!r) { r = { img: this.add.image(an.x * TILE, an.y * TILE, key, '0_0').setOrigin(0.5, 0.85), x: an.x * TILE, y: an.y * TILE }; this.animalSprites.set(an.id, r); }
+      const tx = an.x * TILE, ty = an.y * TILE;
+      if (Math.hypot(tx - r.x, ty - r.y) > TILE * 4) { r.x = tx; r.y = ty; }
+      r.x += (tx - r.x) * k; r.y += (ty - r.y) * k;
+      const moving = Math.hypot(tx - r.x, ty - r.y) > 0.5 || an.a === 'walk';
+      const col = an.a === 'attack' ? 3 : moving ? 1 + (Math.floor(this.animClock / 150) % 2) : 0;
+      r.img.setFrame(`${an.f}_${col}`).setPosition(r.x, r.y).setDepth(r.y);
+    }
+    for (const [id, r] of this.animalSprites) if (!seen.has(id)) { r.img.destroy(); this.animalSprites.delete(id); }
+  }
+
+  private updateBubbles() {
+    const s = store.get();
+    const now = performance.now();
+    const zoom = this.cameras.main.zoom;
+    const active = new Set<string>();
+    for (const sp of s.speech) {
+      if (sp.until < now) continue;
+      if (sp.kind === 'think' && !(s.showThoughts || s.selected === sp.agentId)) continue;
+      const a = this.agentSprites.get(sp.agentId);
+      if (!a) continue;
+      const key = sp.agentId + sp.kind;
+      active.add(key);
+      let b = this.bubbles.get(key);
+      const text = sp.kind === 'think' ? `💭 ${sp.text.slice(0, 160)}${sp.text.length > 160 ? '…' : ''}` : sp.text.slice(0, 220) + (sp.text.length > 220 ? '…' : '');
+      if (!b) {
+        b = this.add.text(0, 0, '', {
+          fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: sp.kind === 'think' ? '#c9d6ff' : '#1d1a16',
+          backgroundColor: sp.kind === 'think' ? 'rgba(20,28,48,0.88)' : 'rgba(250,245,232,0.95)', padding: { x: 6, y: 4 }, wordWrap: { width: 190 },
+        }).setOrigin(0.5, 1).setDepth(1_900_000).setResolution(2);
+        this.bubbles.set(key, b);
+      }
+      if (b.text !== text) b.setText(text);
+      const sc = Math.max(0.5, 1.4 / zoom);
+      b.setScale(sc);
+      b.setPosition(a.x, a.y - 30 - (sp.kind === 'think' ? 0 : 0) - (sp.kind === 'say' && this.bubbles.has(sp.agentId + 'think') && active.has(sp.agentId + 'think') ? b.height * sc + 4 : 0));
+      b.setAlpha(Math.min(1, (sp.until - now) / 600));
+    }
+    for (const [k, b] of this.bubbles) if (!active.has(k)) { b.destroy(); this.bubbles.delete(k); }
+  }
+
+  private updateFx() {
+    const s = store.get();
+    const now = performance.now();
+    this.fxLayer.clear();
+    for (const f of s.fx) {
+      const age = now - f.t;
+      if (age > 700) continue;
+      const p = age / 700;
+      if ((f.kind === 'arrow' || f.kind === 'bullet') && f.x2 !== undefined && f.y2 !== undefined) {
+        const q = Math.min(1, age / (f.kind === 'bullet' ? 90 : 220));
+        const x = (f.x + (f.x2 - f.x) * q) * TILE, y = (f.y + (f.y2 - f.y) * q) * TILE - 10;
+        const dx = (f.x2 - f.x), dy = (f.y2 - f.y), len = Math.hypot(dx, dy) || 1;
+        if (q < 1) {
+          this.fxLayer.lineStyle(f.kind === 'bullet' ? 1.5 : 1.2, f.kind === 'bullet' ? 0xfff1a0 : 0xd9c08a, 1);
+          this.fxLayer.lineBetween(x - (dx / len) * (f.kind === 'bullet' ? 10 : 6), y - (dy / len) * (f.kind === 'bullet' ? 10 : 6), x, y);
+        }
+      } else if (f.kind === 'hit') {
+        this.fxLayer.fillStyle(0xff4a3d, 1 - p);
+        for (let i = 0; i < 5; i++) {
+          const ang = i * 1.256 + f.t;
+          this.fxLayer.fillRect(f.x * TILE + Math.cos(ang) * p * 10, f.y * TILE - 10 + Math.sin(ang) * p * 10, 2, 2);
+        }
+      } else if (f.kind === 'death') {
+        this.fxLayer.fillStyle(0xdddddd, 0.6 * (1 - p));
+        this.fxLayer.fillCircle(f.x * TILE, f.y * TILE - 6 - p * 14, 4 + p * 10);
+      }
+    }
+    void this.lastFxIndex;
+  }
+
+  private updateCamera() {
+    const s = store.get();
+    if (s.follow && s.selected) {
+      const a = this.agentSprites.get(s.selected);
+      if (a) {
+        const cam = this.cameras.main;
+        const cx = cam.scrollX + cam.width / 2, cy = cam.scrollY + cam.height / 2;
+        cam.setScroll(cam.scrollX + (a.x - cx) * 0.12, cam.scrollY + (a.y - cy) * 0.12);
+      }
+    }
+  }
+
+  private updateLighting() {
+    const s = store.get();
+    const dark = s.stats?.darkness ?? 0;
+    const weather = s.stats?.weather ?? 'clear';
+    const cam = this.cameras.main;
+    const dim = Math.min(0.78, dark * 0.72 + (weather === 'storm' ? 0.28 : weather === 'rain' ? 0.14 : weather === 'cloudy' ? 0.08 : 0));
+    this.night.clear();
+    if (dim > 0.01) {
+      this.night.fill(0x0b1430, dim);
+      const lights: [number, number, number][] = [];
+      for (const rec of this.structSprites.values()) {
+        const st = rec.img.getData('struct');
+        if (st?.type === 'campfire' && st.lit) lights.push([st.x * TILE + 8, st.y * TILE + 8, 95 + Math.sin(this.animClock / 120 + st.x) * 5]);
+        else if (st?.type === 'house' && st.complete && dark > 0.4) lights.push([st.x * TILE + 24, st.y * TILE + 30, 40]);
+        else if (st?.type === 'watchtower' && st.complete && dark > 0.4) lights.push([st.x * TILE + 16, st.y * TILE - 8, 50]);
+      }
+      if (s.selected) { const a = this.agentSprites.get(s.selected); if (a) lights.push([a.x, a.y - 8, 34]); }
+      for (const [x, y, r] of lights) {
+        const sx = (x - cam.worldView.x) * cam.zoom, sy = (y - cam.worldView.y) * cam.zoom;
+        const rr = r * cam.zoom;
+        if (sx < -rr || sy < -rr || sx > cam.width + rr || sy > cam.height + rr) continue;
+        this.lightImg.setScale((rr * 2) / 128);
+        this.night.erase(this.lightImg, sx, sy);
+      }
+    }
+    this.fog.setFillStyle(0xc8d0d8, weather === 'fog' ? 0.32 : 0);
+    const raining = weather === 'rain' || weather === 'storm';
+    if (raining !== this.rain.emitting) { if (raining) this.rain.start(); else this.rain.stop(); }
+    if (raining) { this.rain.setQuantity(weather === 'storm' ? 7 : 3); (this.rain as any).ops.x.start = 0; (this.rain as any).ops.x.end = cam.width + 120; }
+    if (weather === 'storm' && Math.random() < 0.0015) cam.flash(140, 220, 230, 255);
+  }
+
+  private updateGlints(time: number) {
+    const s = store.get();
+    if (!s.terrain || !s.world) return;
+    const cam = this.cameras.main;
+    const v = cam.worldView;
+    const frame = Math.floor(time / 180) % 4;
+    for (let i = 0; i < this.glints.length; i++) {
+      const g = this.glints[i];
+      const life = (time / 1000 + i * 0.37) % 2.4;
+      if (life < 0.05 || !g.visible) {
+        // relocate onto a random visible water tile
+        for (let tries = 0; tries < 6; tries++) {
+          const x = Math.floor((v.x + Math.random() * v.width) / TILE), y = Math.floor((v.y + Math.random() * v.height) / TILE);
+          if (x < 0 || y < 0 || x >= s.world.width || y >= s.world.height) continue;
+          const t = s.terrain[y * s.world.width + x];
+          if (t === T.WATER || t === T.DEEP_WATER || t === T.SHALLOW) { g.setPosition(x * TILE + 4 + Math.random() * 8, y * TILE + 4 + Math.random() * 8).setVisible(true); break; }
+        }
+      }
+      g.setTexture('glint' + ((frame + i) % 4));
+      g.setAlpha(Math.sin((life / 2.4) * Math.PI) * 0.85);
+    }
+  }
+
+  // ------------------------------------------------------------------ overlays
+
+  setPerception(agentId: string, explored: Uint8Array | null) { this.perception = { agentId, explored, at: performance.now() }; this.lastOverlay = 0; }
+
+  private drawOverlays() {
+    const s = store.get();
+    const g = this.overlay;
+    g.clear();
+    for (const t of this.overlayTexts) t.destroy();
+    this.overlayTexts = [];
+    if (!s.world) return;
+    const on = (o: Overlay) => s.overlays.has(o);
+    const zoom = this.cameras.main.zoom;
+    const text = (x: number, y: number, str: string, color = '#ffffff', size = 12) => {
+      const t = this.add.text(x, y, str, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: `${size}px`, color, stroke: '#0b0f14', strokeThickness: 4, fontStyle: '600' }).setOrigin(0.5).setDepth(2_000_001).setResolution(2).setScale(1.3 / zoom);
+      this.overlayTexts.push(t);
+    };
+    if (on('territory') && s.territory) {
+      const { w, cell, owners } = s.territory;
+      owners.forEach((gid, i) => {
+        if (!gid) return;
+        const grp = s.groupMap.get(gid);
+        if (!grp) return;
+        const col = Phaser.Display.Color.HexStringToColor(grp.color).color;
+        const x = (i % w) * cell * TILE, y = Math.floor(i / w) * cell * TILE;
+        g.fillStyle(col, 0.22).fillRect(x, y, cell * TILE, cell * TILE);
+        // borders where owner changes
+        const right = (i % w) < w - 1 ? owners[i + 1] : null, down = owners[i + w] ?? null;
+        g.lineStyle(2, col, 0.8);
+        if (right !== gid) g.lineBetween(x + cell * TILE, y, x + cell * TILE, y + cell * TILE);
+        if (down !== gid) g.lineBetween(x, y + cell * TILE, x + cell * TILE, y + cell * TILE);
+        const left = (i % w) > 0 ? owners[i - 1] : null, up = owners[i - w] ?? null;
+        if (left !== gid) g.lineBetween(x, y, x, y + cell * TILE);
+        if (up !== gid) g.lineBetween(x, y, x + cell * TILE, y);
+      });
+    }
+    if (on('population') && s.frame) {
+      const cell = 8, cols = Math.ceil(s.world.width / cell);
+      const counts = new Map<number, number>();
+      for (const a of s.frame.agents) { const k = Math.floor(a.y / cell) * cols + Math.floor(a.x / cell); counts.set(k, (counts.get(k) ?? 0) + 1); }
+      for (const [k, n] of counts) g.fillStyle(0xff7043, Math.min(0.65, 0.15 + n * 0.1)).fillRect((k % cols) * cell * TILE, Math.floor(k / cols) * cell * TILE, cell * TILE, cell * TILE);
+    }
+    if (on('resources')) {
+      const colors: Record<string, number> = { berry_bush: 0xe53950, herb: 0x7ee081, wild_wheat: 0xf5d061, rock: 0xb0bec5, ore: 0xff9f43, scrap_heap: 0x8d6e63, tree: 0x2e7d32, pine: 0x1b5e20 };
+      for (const n of s.nodes.values()) {
+        if (n.k === 'tree' || n.k === 'pine') continue;
+        g.fillStyle(colors[n.k] ?? 0xffffff, n.a >= 1 ? 0.9 : 0.25).fillCircle(n.x * TILE + 8, n.y * TILE + 8, 4);
+      }
+      for (const c of s.containers) if (!c.empty) g.lineStyle(2, 0x64b5f6, 0.9).strokeRect(c.x * TILE + 2, c.y * TILE + 2, 12, 12);
+    }
+    if (on('destinations') && s.frame) {
+      g.lineStyle(1, 0x80deea, 0.5);
+      for (const a of s.frame.agents) if (a.tx !== undefined && a.ty !== undefined) { g.lineBetween(a.x * TILE, a.y * TILE, a.tx * TILE + 8, a.ty * TILE + 8); g.fillStyle(0x80deea, 0.7).fillCircle(a.tx * TILE + 8, a.ty * TILE + 8, 2); }
+    }
+    if (on('construction')) {
+      for (const st of s.structures) if (!st.complete) { g.lineStyle(2, 0xffca28, 0.9).strokeRect(st.x * TILE - 2, st.y * TILE - 2, st.w * TILE + 4, st.h * TILE + 4); }
+    }
+    const recent = s.events.filter((e) => s.stats && s.stats.tick - e.tick < 1440 * 2);
+    if (on('combat')) for (const e of recent) if ((e.type === 'attack' || e.type === 'death' && e.data?.killer) && e.x !== undefined) g.fillStyle(0xff1744, 0.35).fillCircle(e.x * TILE, e.y! * TILE, 22);
+    if (on('deaths')) for (const e of recent) if (e.type === 'death' && e.x !== undefined) { g.fillStyle(0x000000, 0.6).fillCircle(e.x * TILE, e.y! * TILE, 7); text(e.x * TILE, e.y! * TILE - 1, '✝', '#e0e0e0', 12); }
+    if (on('trade')) {
+      const byAgent = new Map<string, [number, number][]>();
+      for (const e of s.events) if ((e.type === 'trade' || e.type === 'gift' || e.type === 'payment') && e.x !== undefined) for (const a of e.actors) { const l = byAgent.get(a) ?? []; l.push([e.x, e.y!]); byAgent.set(a, l); }
+      for (const pts of byAgent.values()) {
+        if (pts.length < 2) continue;
+        g.lineStyle(2, 0xffd54f, 0.55);
+        for (let i = 1; i < pts.length; i++) g.lineBetween(pts[i - 1][0] * TILE, pts[i - 1][1] * TILE, pts[i][0] * TILE, pts[i][1] * TILE);
+      }
+      for (const e of recent) if ((e.type === 'trade' || e.type === 'gift') && e.x !== undefined) g.fillStyle(0xffd54f, 0.9).fillCircle(e.x * TILE, e.y! * TILE, 3);
+    }
+    if (on('danger')) {
+      for (const an of s.frame?.animals ?? []) if (an.k === 'wolf') g.lineStyle(1.5, 0xff5252, 0.8).strokeCircle(an.x * TILE, an.y * TILE, 7 * TILE);
+      const z = s.stats?.zone;
+      if (z) { g.lineStyle(3, 0x40c4ff, 0.9).strokeCircle(z.x * TILE, z.y * TILE, z.r * TILE); }
+    }
+    if (on('perception') && s.selected) {
+      const a = this.agentSprites.get(s.selected);
+      const p = this.perception?.agentId === s.selected ? this.perception.explored : null;
+      if (p) {
+        const cw = Math.ceil(s.world.width / 8);
+        for (let i = 0; i < p.length; i++) if (!p[i]) g.fillStyle(0x000000, 0.55).fillRect((i % cw) * 8 * TILE, Math.floor(i / cw) * 8 * TILE, 8 * TILE, 8 * TILE);
+      }
+      if (a) g.lineStyle(2, 0xffe08a, 0.9).strokeCircle(a.x, a.y, 10 * TILE * (1 - (s.stats?.darkness ?? 0) * 0.5));
+    }
+    if (on('settlements')) {
+      for (const st of s.settlements) {
+        const grp = st.groupId ? s.groupMap.get(st.groupId) : undefined;
+        text(st.x * TILE + 8, st.y * TILE - 28, `⌂ ${st.name}`, grp?.color ?? '#ffe9b0', 13);
+      }
+      for (const lm of s.world.landmarks) if (['town', 'lake', 'mountains', 'forest'].includes(lm.kind)) text(lm.x * TILE, lm.y * TILE, lm.name, '#d7e3f4', 11);
+    }
+    void STRUCTURES;
+  }
+}

@@ -1,0 +1,1375 @@
+/**
+ * Layer A — physical intelligence. Converts a validated cognitive action into a task and
+ * executes it tick by tick: pathfinding, approach, timed work, inventory transactions.
+ * Every precondition is checked against authoritative world state; nothing the model says
+ * is taken on trust.
+ */
+import { ITEMS, RECIPES, STRUCTURES, NODES, GATHERABLE, MINUTES_PER_DAY, itemWeight, CARRY_CAPACITY, ANIMALS, type Skill } from '../../shared/catalog';
+import { DIRECTIONS } from '../../shared/decision';
+import type { Simulation } from './simulation';
+import type { Action, Agent, Task, Structure, ResourceNode } from './types';
+import { attackAgent, attackAnimal, damageStructure, faceTowards, weaponOf } from './combat';
+import { TALK_RANGE, deliverSpeech, leaveConversation, createProposal, respondToProposal, hasItems, transfer, describeItems, isCurrency } from './social';
+import { createGroup, leaveGroup, groupPropose, castVote, inviteToGroup, requestJoin } from './groups';
+
+type Step = 'running' | 'done' | 'failed';
+type Begin = { ok: true; task: Task } | { ok: false; error: string };
+
+const WALK_SPEED = 0.8;
+
+// ====================================================================== helpers
+
+function dist(a: { x: number; y: number }, x: number, y: number) { return Math.hypot(a.x - x, a.y - y); }
+
+function fail(sim: Simulation, a: Agent, t: Task, msg: string): Step {
+  a.anim = 'idle';
+  sim.actionFailed(a, t.action, msg);
+  return 'failed';
+}
+function done(sim: Simulation, a: Agent, msg: string | null): Step {
+  if (msg) sim.feedback(a, msg, 'result');
+  if (!a.sleeping) a.anim = 'idle';
+  return 'done';
+}
+
+/** Moves the agent along a path toward (tx,ty). */
+export function moveToward(sim: Simulation, a: Agent, tx: number, ty: number, near: number, speedMul = 1): 'arrived' | 'moving' | 'blocked' {
+  if (dist(a, tx, ty) <= near) { a.path = null; return 'arrived'; }
+  const gx = Math.floor(tx), gy = Math.floor(ty);
+  const canPass = (s: Structure) => sim.canPassGate(a, s);
+  let nearTiles = near >= 1 ? Math.floor(near) : 0;
+  if (nearTiles === 0 && !sim.world.passable(gx, gy, canPass)) nearTiles = 1;
+  if (!a.path || !a.pathGoal || a.pathGoal[0] !== gx || a.pathGoal[1] !== gy || a.pathIndex >= a.path.length) {
+    const p = sim.world.findPath(a.x, a.y, gx, gy, nearTiles, canPass);
+    if (!p) return 'blocked';
+    a.path = p; a.pathIndex = 0; a.pathGoal = [gx, gy];
+    if (p.length === 0) { return dist(a, tx, ty) <= near + 1 ? 'arrived' : 'blocked'; }
+  }
+  const cur = sim.world.terrainAt(a.x, a.y);
+  const costHere = sim.world.cost(Math.floor(a.x), Math.floor(a.y), canPass);
+  let speed = WALK_SPEED * speedMul / (isFinite(costHere) ? costHere : 1);
+  if (a.energy < 15) speed *= 0.6;
+  if (a.health < 30) speed *= 0.75;
+  if (itemWeight(a.inventory) > CARRY_CAPACITY) speed *= 0.5;
+  void cur;
+  let budget = speed;
+  while (budget > 0 && a.path && a.pathIndex < a.path.length) {
+    const [nx, ny] = a.path[a.pathIndex];
+    if (!sim.world.passable(nx, ny, canPass)) { a.path = null; return 'moving'; } // repath next tick
+    const wx = nx + 0.5, wy = ny + 0.5;
+    const d = dist(a, wx, wy);
+    faceTowards(a, wx, wy);
+    if (d <= budget) { a.x = wx; a.y = wy; budget -= d; a.pathIndex++; }
+    else { a.x += ((wx - a.x) / d) * budget; a.y += ((wy - a.y) / d) * budget; budget = 0; }
+  }
+  a.anim = 'walk';
+  if (dist(a, tx, ty) <= near) { a.path = null; return 'arrived'; }
+  if (a.path && a.pathIndex >= a.path.length) {
+    a.path = null;
+    return dist(a, tx, ty) <= near + 1.5 ? 'arrived' : 'moving';
+  }
+  return 'moving';
+}
+
+function knownAgentPos(sim: Simulation, a: Agent, id: string): { x: number; y: number; visible: boolean } | null {
+  const t = sim.agentById.get(id);
+  if (!t) return null;
+  const vis = t.alive && dist(a, t.x, t.y) <= sim.visionRadius(a) + 1;
+  if (vis) return { x: t.x, y: t.y, visible: true };
+  const k = a.knownAgents[id];
+  if (!k) return null;
+  return { x: k.x, y: k.y, visible: false };
+}
+
+function resolvePlace(sim: Simulation, a: Agent, act: Action): { x: number; y: number; label: string } | string {
+  if (act.landmark) {
+    const kp = a.knownPlaces[act.landmark] ?? Object.values(a.knownPlaces).find((p) => p.name.toLowerCase() === act.landmark!.toLowerCase());
+    if (!kp) return `You do not know of a place called "${act.landmark}". You can only travel to places you have discovered or been told about, or to coordinates.`;
+    return { x: kp.x, y: kp.y, label: kp.name };
+  }
+  if (act.target) {
+    if (act.target.startsWith('agent_')) {
+      const p = knownAgentPos(sim, a, act.target);
+      if (!p) return `You do not know where ${act.target} is.`;
+      return { x: p.x, y: p.y, label: sim.nameFor(a, act.target) };
+    }
+    const ks = a.knownStructures[act.target];
+    if (ks) return { x: ks.x, y: ks.y, label: `${STRUCTURES[ks.type]?.name ?? ks.type} ${act.target}` };
+    const kp = a.knownPlaces[act.target] ?? a.knownPlaces['cont:' + act.target] ?? a.knownPlaces['corpse:' + act.target];
+    if (kp) return { x: kp.x, y: kp.y, label: kp.name };
+    return `Unknown target "${act.target}".`;
+  }
+  if (typeof act.x === 'number' && typeof act.y === 'number') {
+    const x = Math.max(0, Math.min(sim.world.w - 1, Math.floor(act.x))), y = Math.max(0, Math.min(sim.world.h - 1, Math.floor(act.y)));
+    return { x: x + 0.5, y: y + 0.5, label: `(${x},${y})` };
+  }
+  return 'A destination is needed: x and y, a landmark id, or a target id.';
+}
+
+function nearestKnownNode(sim: Simulation, a: Agent, resource: string, maxDist = 90, exclude?: Set<number>): ResourceNode | null {
+  let best: ResourceNode | null = null, bd = Infinity;
+  for (const [idStr, kn] of Object.entries(a.knownNodes)) {
+    if (NODES[kn.k].resource !== resource) continue;
+    const id = Number(idStr);
+    if (exclude?.has(id)) continue;
+    if (kn.a <= 0.99 && sim.tick - kn.seen < 600) continue; // believed empty recently
+    const d = dist(a, kn.x + 0.5, kn.y + 0.5);
+    if (d < bd && d <= maxDist) { bd = d; best = sim.world.nodes[id]; }
+  }
+  return best;
+}
+
+function nearestKnownWater(sim: Simulation, a: Agent, fresh = true): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null, bd = Infinity;
+  for (const kp of Object.values(a.knownPlaces)) {
+    if (kp.kind !== 'water' && !(fresh === false && kp.kind === 'sea')) continue;
+    const d = dist(a, kp.x, kp.y);
+    if (d < bd) { bd = d; best = { x: kp.x, y: kp.y }; }
+  }
+  for (const [id, ks] of Object.entries(a.knownStructures)) {
+    if (ks.type !== 'well' || !ks.complete) continue;
+    const s = sim.world.structures.get(id);
+    if (!s) continue;
+    const d = dist(a, s.x, s.y);
+    if (d < bd) { bd = d; best = { x: s.x + 0.5, y: s.y + 0.5 }; }
+  }
+  return best;
+}
+
+/** Finds a passable tile adjacent to water near the given point. */
+function shoreTile(sim: Simulation, x: number, y: number, fresh: boolean): [number, number] | null {
+  const cx = Math.floor(x), cy = Math.floor(y);
+  for (let r = 0; r <= 6; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+    const tx = cx + dx, ty = cy + dy;
+    if (!sim.world.passable(tx, ty)) continue;
+    const ok = fresh ? sim.world.drinkableNear(tx + 0.5, ty + 0.5, 1.2) : sim.world.waterNear(tx + 0.5, ty + 0.5, 1.2);
+    if (ok) return [tx, ty];
+  }
+  return null;
+}
+
+function findStation(sim: Simulation, a: Agent, station: 'campfire' | 'workshop'): Structure | null {
+  let best: Structure | null = null, bd = Infinity;
+  for (const id of Object.keys(a.knownStructures)) {
+    const s = sim.world.structures.get(id);
+    if (!s || s.type !== station || !s.complete) continue;
+    if (station === 'campfire' && (s.litUntil ?? 0) <= sim.tick) continue;
+    const d = sim.distToStructure(a.x, a.y, s);
+    if (d < bd && d < 60) { bd = d; best = s; }
+  }
+  return best;
+}
+
+function knownStructure(sim: Simulation, a: Agent, id: string | null | undefined): Structure | null {
+  if (!id) return null;
+  const s = sim.world.structures.get(id);
+  if (!s) return null;
+  if (!a.knownStructures[id] && sim.distToStructure(a.x, a.y, s) > sim.visionRadius(a)) return null;
+  return s;
+}
+
+function approachStructure(sim: Simulation, a: Agent, s: Structure, reach = 1.6): 'arrived' | 'moving' | 'blocked' {
+  if (sim.distToStructure(a.x, a.y, s) <= reach) { a.path = null; return 'arrived'; }
+  // aim for a passable tile adjacent to the footprint
+  let best: [number, number] | null = null, bd = Infinity;
+  for (let y = s.y - 1; y <= s.y + s.h; y++) for (let x = s.x - 1; x <= s.x + s.w; x++) {
+    const inside = x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h;
+    if (inside && STRUCTURES[s.type].blocks && s.complete) continue;
+    if (!sim.world.passable(x, y, (st) => sim.canPassGate(a, st))) continue;
+    const d = dist(a, x + 0.5, y + 0.5);
+    if (d < bd) { bd = d; best = [x, y]; }
+  }
+  if (!best) return 'blocked';
+  const r = moveToward(sim, a, best[0] + 0.5, best[1] + 0.5, 0.3);
+  if (r === 'arrived' || sim.distToStructure(a.x, a.y, s) <= reach) { a.path = null; return 'arrived'; }
+  return r;
+}
+
+function workSpeed(a: Agent, skill: Skill) { return 1 + a.skills[skill] / 100; }
+
+function itemsValid(list: { item: string; quantity: number }[] | null | undefined): string | null {
+  for (const i of list ?? []) {
+    if (isCurrency(i.item)) continue;
+    if (!ITEMS[i.item]) return `"${i.item}" is not a real item. Valid items: ${Object.keys(ITEMS).join(', ')}.`;
+  }
+  return null;
+}
+
+// ====================================================================== begin
+
+export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
+  if (!a.alive) return { ok: false, error: 'You are dead.' };
+  const t = (data: Record<string, any> = {}, quick = false): Begin => ({ ok: true, task: { type: act.type, action: act, phase: 0, startedTick: sim.tick, data, quick } });
+  if (a.sleeping && act.type !== 'sleep') { a.sleeping = false; a.sleepingIn = null; }
+  if (a.surrenderedTo && (act.type === 'attack' || act.type === 'attack_structure')) a.surrenderedTo = null;
+
+  switch (act.type) {
+    case 'move_to': {
+      const p = resolvePlace(sim, a, act);
+      if (typeof p === 'string') return { ok: false, error: p };
+      return t({ x: p.x, y: p.y, label: p.label });
+    }
+    case 'explore': {
+      const dir = act.direction ?? leastExploredDirection(sim, a);
+      const i = DIRECTIONS.indexOf(dir);
+      const ang = (i * Math.PI) / 4 - Math.PI / 2;
+      const dx = Math.cos(ang), dy = Math.sin(ang);
+      const distance = Math.max(10, Math.min(60, act.quantity ?? 30));
+      let px = Math.floor(a.x + dx * distance), py = Math.floor(a.y + dy * distance);
+      px = Math.max(1, Math.min(sim.world.w - 2, px)); py = Math.max(1, Math.min(sim.world.h - 2, py));
+      const near = sim.world.nearestPassable(px, py, 10);
+      if (!near) return { ok: false, error: `Cannot find a way to explore ${dir} from here (water or cliffs).` };
+      return t({ x: near[0] + 0.5, y: near[1] + 0.5, dir });
+    }
+    case 'follow': case 'flee': {
+      if (act.type === 'follow' && !act.target) return { ok: false, error: 'follow needs a target agent id.' };
+      return t({ until: sim.tick + Math.min(480, act.minutes ?? (act.type === 'flee' ? 30 : 90)) });
+    }
+    case 'wait': case 'guard': {
+      let x = a.x, y = a.y;
+      if (act.type === 'guard' && (act.x != null || act.target)) {
+        const p = resolvePlace(sim, a, act);
+        if (typeof p === 'string') return { ok: false, error: p };
+        x = p.x; y = p.y;
+      }
+      return t({ until: sim.tick + Math.min(720, act.minutes ?? (act.type === 'guard' ? 120 : 30)), x, y });
+    }
+    case 'continue': return t();
+    case 'gather': {
+      const res = (act.resource ?? act.item ?? '').toLowerCase();
+      const resource = res === 'berry' || res === 'food' ? 'berries' : res === 'ore' ? 'metal' : res === 'herb' ? 'herbs' : res;
+      if (!(GATHERABLE as readonly string[]).includes(resource)) return { ok: false, error: `Cannot gather "${res}". Gatherable: ${GATHERABLE.join(', ')}. (Fish with "fish", hunt animals with "hunt", water with "drink"/"collect_water".)` };
+      if (resource === 'metal' && !a.inventory.pickaxe) return { ok: false, error: 'Mining ore requires a pickaxe in your inventory.' };
+      const node = nearestKnownNode(sim, a, resource);
+      if (!node) return { ok: false, error: `You don't know of any ${resource} source. Explore or ask others where to find it.` };
+      const wantQty = Math.max(1, Math.min(60, act.quantity ?? 8));
+      return t({ resource, nodeId: node.id, want: wantQty, got: 0, progress: 0, tried: [] as number[] });
+    }
+    case 'drink': {
+      if (sim.world.drinkableNear(a.x, a.y)) return t({ mode: 'source' });
+      if (a.inventory.water && !act.landmark && act.x == null) return t({ mode: 'canteen' });
+      const w = act.x != null || act.landmark ? resolvePlace(sim, a, act) : nearestKnownWater(sim, a);
+      if (!w || typeof w === 'string') return { ok: false, error: typeof w === 'string' ? w : 'You do not know of any fresh water source. The sea is salt water and undrinkable. Explore to find rivers or lakes, or ask others.' };
+      const shore = shoreTile(sim, w.x, w.y, true);
+      if (!shore) return { ok: false, error: 'There is no drinkable water reachable at that location.' };
+      return t({ mode: 'travel', x: shore[0] + 0.5, y: shore[1] + 0.5 });
+    }
+    case 'collect_water': {
+      if (!a.inventory.canteen) return { ok: false, error: 'You need a canteen to carry water.' };
+      const cap = a.inventory.canteen * 4 - (a.inventory.water ?? 0);
+      if (cap <= 0) return { ok: false, error: 'Your canteens are already full.' };
+      if (sim.world.drinkableNear(a.x, a.y)) return t({ mode: 'source', cap });
+      const w = nearestKnownWater(sim, a);
+      if (!w) return { ok: false, error: 'You do not know of any fresh water source.' };
+      const shore = shoreTile(sim, w.x, w.y, true);
+      if (!shore) return { ok: false, error: 'No reachable fresh water there.' };
+      return t({ mode: 'travel', x: shore[0] + 0.5, y: shore[1] + 0.5, cap });
+    }
+    case 'eat': {
+      const item = act.item ?? '';
+      const d = ITEMS[item];
+      if (!d) return { ok: false, error: `"${item}" is not a real item.` };
+      if (!d.satiety && !d.hydration) return { ok: false, error: `${d.name} is not edible.` };
+      if (!a.inventory[item]) return { ok: false, error: `You have no ${d.name.toLowerCase()}.` };
+      return t({ n: Math.max(1, Math.min(a.inventory[item], act.quantity ?? 1)) }, true);
+    }
+    case 'hunt': {
+      const an = pickAnimal(sim, a, act.target);
+      if (!an) return { ok: false, error: act.target ? `You cannot see that animal (${act.target}).` : 'There are no animals in sight to hunt.' };
+      return t({ animal: an.id, until: sim.tick + 150 });
+    }
+    case 'fish': {
+      if (sim.world.waterNear(a.x, a.y)) return t({ until: sim.tick + Math.min(240, act.minutes ?? 90), fishing: true });
+      const w = nearestKnownWater(sim, a, false);
+      if (!w) return { ok: false, error: 'You do not know of any water to fish in.' };
+      const shore = shoreTile(sim, w.x, w.y, false);
+      if (!shore) return { ok: false, error: 'No reachable shore there.' };
+      return t({ x: shore[0] + 0.5, y: shore[1] + 0.5, minutes: Math.min(240, act.minutes ?? 90) });
+    }
+    case 'sleep': {
+      let s: Structure | null = null;
+      if (act.target) {
+        s = knownStructure(sim, a, act.target);
+        if (!s) return { ok: false, error: `Unknown shelter ${act.target}.` };
+        if (!s.complete || !STRUCTURES[s.type].shelter) return { ok: false, error: `${STRUCTURES[s.type].name} is not a finished shelter.` };
+      }
+      return t({ shelter: s?.id ?? null, until: sim.tick + Math.min(720, act.minutes ?? 480) });
+    }
+    case 'craft': {
+      const item = act.item ?? '';
+      const r = RECIPES[item];
+      if (!r) return { ok: false, error: `No recipe for "${item}". Craftable: ${Object.keys(RECIPES).join(', ')}.` };
+      const n = Math.max(1, Math.min(20, act.quantity ?? 1));
+      for (const [k, q] of Object.entries(r.inputs)) if ((a.inventory[k] ?? 0) < q) return { ok: false, error: `Crafting ${ITEMS[item].name} needs ${Object.entries(r.inputs).map(([i, q2]) => `${q2} ${i}`).join(', ')}; you have ${a.inventory[k] ?? 0} ${k}.` };
+      let station: Structure | null = null;
+      if (r.station !== 'none') {
+        station = sim.nearStructure(a, r.station, 3, true) ?? null;
+        if (station && r.station === 'campfire' && (station.litUntil ?? 0) <= sim.tick) station = null;
+        if (!station) station = findStation(sim, a, r.station);
+        if (!station) return { ok: false, error: `Crafting ${ITEMS[item].name} requires a ${r.station === 'campfire' ? 'lit campfire' : 'workshop'} that you know of.` };
+      }
+      return t({ item, n, made: 0, progress: 0, station: station?.id ?? null });
+    }
+    case 'treat': {
+      const targetId = !act.target || act.target === 'self' ? a.id : act.target;
+      const tgt = sim.agentById.get(targetId);
+      if (!tgt || !tgt.alive) return { ok: false, error: 'Unknown or dead patient.' };
+      const item = act.item ?? (tgt.bleeding > 0 ? 'bandage' : tgt.illness > 0 ? 'medicine' : a.inventory.bandage ? 'bandage' : 'medicine');
+      if (item !== 'bandage' && item !== 'medicine' && item !== 'herbs') return { ok: false, error: 'Treat with bandage, medicine or herbs.' };
+      if (!a.inventory[item]) return { ok: false, error: `You have no ${item}.` };
+      return t({ patient: targetId, item, progress: 0 });
+    }
+    case 'search': {
+      let c = act.target ? sim.world.containers.find((cc) => cc.id === act.target) : undefined;
+      if (act.target && !c) return { ok: false, error: `Unknown container ${act.target}.` };
+      if (c && !a.knownPlaces['cont:' + c.id]) return { ok: false, error: 'You have not seen that container.' };
+      if (!c) {
+        let bd = Infinity;
+        for (const kp of Object.values(a.knownPlaces)) {
+          if (kp.kind !== 'container' || kp.name.includes('(empty)')) continue;
+          const d = dist(a, kp.x, kp.y);
+          if (d < bd && d < 30) { bd = d; c = sim.world.containers.find((cc) => cc.id === kp.id); }
+        }
+      }
+      if (!c) return { ok: false, error: 'No unsearched containers known nearby. Ruined buildings in towns hold containers.' };
+      return t({ container: c.id, progress: 0 });
+    }
+    case 'pick_up': case 'loot': {
+      return t({ target: act.target ?? null });
+    }
+    case 'drop': {
+      const item = act.item ?? '';
+      if (!a.inventory[item]) return { ok: false, error: `You have no ${item}.` };
+      return t({}, true);
+    }
+    case 'equip': {
+      const item = act.item ?? '';
+      const d = ITEMS[item];
+      if (!d) return { ok: false, error: `"${item}" is not a real item.` };
+      if (!a.inventory[item]) return { ok: false, error: `You have no ${d.name.toLowerCase()}.` };
+      if (!d.damage && !d.armor) return { ok: false, error: `${d.name} cannot be equipped as a weapon or armour.` };
+      return t({}, true);
+    }
+    case 'store': case 'take': {
+      const s = knownStructure(sim, a, act.target);
+      if (!s) return { ok: false, error: `Unknown storage ${act.target}.` };
+      if (!STRUCTURES[s.type].storage || !s.complete) return { ok: false, error: `${STRUCTURES[s.type].name} is not a finished storage structure.` };
+      const iv = itemsValid(act.items ?? (act.item ? [{ item: act.item, quantity: act.quantity ?? 1 }] : []));
+      if (iv) return { ok: false, error: iv };
+      return t({ structure: s.id });
+    }
+    case 'plant': case 'harvest': case 'add_fuel': case 'contribute': case 'repair': case 'attack_structure': {
+      const s = knownStructure(sim, a, act.target);
+      if (!s) return { ok: false, error: `Unknown structure ${act.target}.` };
+      if (act.type === 'plant' && (s.type !== 'farm_plot' || !s.complete)) return { ok: false, error: 'Plant on a finished farm plot.' };
+      if (act.type === 'plant' && s.plantedTick) return { ok: false, error: 'That plot is already planted.' };
+      if (act.type === 'plant' && (a.inventory.seeds ?? 0) < 2) return { ok: false, error: 'Planting needs 2 seeds.' };
+      if (act.type === 'harvest' && (s.type !== 'farm_plot' || !s.cropReadyTick || s.cropReadyTick > sim.tick)) return { ok: false, error: s.type !== 'farm_plot' ? 'Not a farm plot.' : s.plantedTick ? `Crops are not ready yet (ready on ${s.cropReadyTick ? 'Day ' + (Math.floor((s.cropReadyTick + 360) / MINUTES_PER_DAY) + 1) : '?'}).` : 'Nothing is planted there.' };
+      if (act.type === 'add_fuel' && (s.type !== 'campfire' || !s.complete)) return { ok: false, error: 'Add fuel to a finished campfire.' };
+      if (act.type === 'add_fuel' && (a.inventory.wood ?? 0) < 2) return { ok: false, error: 'Fuel needs 2 wood.' };
+      if (act.type === 'contribute' && s.complete) return { ok: false, error: 'That structure is already complete.' };
+      if (act.type === 'repair' && (!s.complete || s.hp >= s.maxHp)) return { ok: false, error: 'Nothing to repair.' };
+      return t({ structure: s.id, progress: 0 });
+    }
+    case 'build': {
+      const type = (act.structure ?? '').toLowerCase();
+      const def = STRUCTURES[type];
+      if (!def) return { ok: false, error: `Unknown structure "${act.structure}". Buildable: ${Object.keys(STRUCTURES).join(', ')}.` };
+      const forGroup = !!act.forGroup && !!a.groupId;
+      const sites: Structure[] = [];
+      const lineTypes = ['wall', 'fence'];
+      if (lineTypes.includes(type) && act.x != null && act.y != null && act.x2 != null && act.y2 != null) {
+        const pts = linePoints(Math.floor(act.x), Math.floor(act.y), Math.floor(act.x2), Math.floor(act.y2)).slice(0, 16);
+        for (const [x, y] of pts) {
+          if (dist(a, x, y) > 40) return { ok: false, error: 'That wall line is too far away (stay within 40 tiles).' };
+          if (sim.world.canPlace(type, x, y)) continue;
+          sites.push(makeSite(sim, a, type, x, y, forGroup, act.text ?? undefined));
+        }
+        if (!sites.length) return { ok: false, error: 'No segment of that line can be built (blocked or invalid ground).' };
+      } else {
+        let x: number, y: number;
+        if (act.x != null && act.y != null) {
+          x = Math.floor(act.x); y = Math.floor(act.y);
+          if (dist(a, x, y) > 40) return { ok: false, error: 'You can only start construction within 40 tiles of yourself.' };
+          const err = sim.world.canPlace(type, x, y);
+          if (err) {
+            const alt = sim.world.findPlacement(type, x, y, 3);
+            if (!alt) return { ok: false, error: err };
+            [x, y] = alt;
+          }
+        } else {
+          const alt = sim.world.findPlacement(type, Math.floor(a.x) + 1, Math.floor(a.y), 6);
+          if (!alt) return { ok: false, error: 'No free ground nearby to build on.' };
+          [x, y] = alt;
+        }
+        sites.push(makeSite(sim, a, type, x, y, forGroup, act.text ?? undefined));
+      }
+      for (const s of sites) sim.world.addStructure(s);
+      sim.dirty.structures = true;
+      const first = sites[0];
+      sim.emit({ type: 'construction_started', text: `${a.name} started building a ${def.name.toLowerCase()}${sites.length > 1 ? ` line of ${sites.length} segments` : ''}${forGroup ? ` for ${sim.groups.get(a.groupId!)?.name}` : ''} at (${first.x},${first.y}).`, importance: type === 'house' || type === 'workshop' || type === 'storehouse' || type === 'watchtower' ? 4 : 2, actors: [a.id], x: first.x, y: first.y, radius: 8, wtext: `{0} began building a ${def.name.toLowerCase()}.`, data: { structure: first.id, type } });
+      sim.feedback(a, `Construction site${sites.length > 1 ? 's' : ''} ${sites.map((s) => s.id).join(', ')} placed for ${def.name} at (${first.x},${first.y}). Needs ${Object.entries(def.materials).map(([k, v]) => `${v * sites.length} ${k}`).join(', ')}.`, 'result');
+      a.knownStructures[first.id] = { type, x: first.x, y: first.y, owner: first.ownerId, group: first.groupId, seen: sim.tick, complete: false };
+      for (const s of sites) a.knownStructures[s.id] = { type, x: s.x, y: s.y, owner: s.ownerId, group: s.groupId, seen: sim.tick, complete: false };
+      return t({ sites: sites.map((s) => s.id), structure: first.id, progress: 0 });
+    }
+    case 'attack': {
+      const target = act.target ?? '';
+      if (target.startsWith('agent_')) {
+        const tgt = sim.agentById.get(target);
+        if (!tgt || !tgt.alive) return { ok: false, error: 'That person is not alive.' };
+        if (tgt.id === a.id) return { ok: false, error: 'You cannot attack yourself.' };
+        const p = knownAgentPos(sim, a, target);
+        if (!p || !p.visible) return { ok: false, error: `You cannot see ${sim.nameFor(a, target)}.` };
+      } else {
+        const an = sim.world.animals.find((x) => x.id === target && x.hp > 0);
+        if (!an || dist(a, an.x, an.y) > sim.visionRadius(a)) return { ok: false, error: 'No such target in sight.' };
+      }
+      return t({ until: sim.tick + 240, cooldown: 0, mode: act.mode ?? 'until_surrender' });
+    }
+    case 'surrender': {
+      return t({}, true);
+    }
+    // ---------------------------------------------------- social
+    case 'talk': {
+      if (!act.target || !act.message) return { ok: false, error: 'talk needs a target agent id and a message.' };
+      const tgt = sim.agentById.get(act.target);
+      if (!tgt) return { ok: false, error: `No such person ${act.target}.` };
+      if (!tgt.alive) return { ok: false, error: `${sim.nameFor(a, act.target)} is dead.` };
+      if (!knownAgentPos(sim, a, act.target)) return { ok: false, error: `You do not know where ${act.target} is.` };
+      return t({ delivered: false, until: sim.tick + 90 });
+    }
+    case 'say': {
+      if (!act.message) return { ok: false, error: 'say needs a message.' };
+      return t({}, true);
+    }
+    case 'end_conversation': return t({}, true);
+    case 'give': case 'pay': {
+      const tgt = sim.agentById.get(act.target ?? '');
+      if (!tgt || !tgt.alive) return { ok: false, error: 'Unknown or dead recipient.' };
+      if (tgt.id === a.id) return { ok: false, error: 'You cannot give to yourself.' };
+      const items = act.type === 'pay' ? [{ item: 'currency:' + (act.item ?? act.value ?? ''), quantity: act.quantity ?? 0 }] : act.items ?? (act.item ? [{ item: act.item, quantity: act.quantity ?? 1 }] : []);
+      if (!items.length || items.some((i) => i.quantity <= 0)) return { ok: false, error: 'Specify items (or currency and amount) to transfer.' };
+      const iv = itemsValid(items);
+      if (iv) return { ok: false, error: iv };
+      const hv = hasItems(a, items);
+      if (hv) return { ok: false, error: hv.replace(a.name, 'You') + '.' };
+      return t({ items, until: sim.tick + 120 });
+    }
+    case 'offer_trade': case 'propose_agreement': case 'share_location': case 'invite_to_group': case 'steal': {
+      const tgtId = act.target ?? '';
+      if (act.type === 'steal' && tgtId && !tgtId.startsWith('agent_')) {
+        const s = knownStructure(sim, a, tgtId);
+        if (!s || !STRUCTURES[s.type].storage || !s.complete) return { ok: false, error: 'Unknown storage to steal from.' };
+        return t({ structure: s.id, until: sim.tick + 120 });
+      }
+      const tgt = sim.agentById.get(tgtId);
+      if (!tgt || !tgt.alive) return { ok: false, error: 'Unknown or dead person.' };
+      if (tgt.id === a.id) return { ok: false, error: 'Invalid target.' };
+      if (!knownAgentPos(sim, a, tgtId)) return { ok: false, error: `You do not know where ${tgtId} is.` };
+      if (act.type === 'offer_trade') {
+        const iv = itemsValid([...(act.give ?? []), ...(act.receive ?? [])]);
+        if (iv) return { ok: false, error: iv };
+        if (!(act.give ?? []).length && !(act.receive ?? []).length) return { ok: false, error: 'A trade needs give and/or receive items.' };
+        const hv = hasItems(a, act.give ?? []);
+        if (hv) return { ok: false, error: hv.replace(a.name, 'You') + '.' };
+      }
+      if (act.type === 'propose_agreement' && !act.terms) return { ok: false, error: 'propose_agreement needs "terms".' };
+      if (act.type === 'share_location' && !act.landmark && (act.x == null || act.y == null)) return { ok: false, error: 'share_location needs a landmark id or x,y (and a text label).' };
+      if (act.type === 'share_location' && act.landmark && !a.knownPlaces[act.landmark]) return { ok: false, error: `You don't know a place "${act.landmark}".` };
+      if (act.type === 'invite_to_group' && !a.groupId) return { ok: false, error: 'You are not in a group.' };
+      return t({ until: sim.tick + 120 });
+    }
+    case 'respond': case 'vote': {
+      const p = sim.proposals.get(act.proposalId ?? '');
+      if (!p) return { ok: false, error: `No proposal with id "${act.proposalId}".` };
+      return t({}, true);
+    }
+    case 'create_group': case 'leave_group': case 'group_propose': return t({}, true);
+    case 'join_group': {
+      const g = sim.groups.get(act.target ?? '') ?? [...sim.groups.values()].find((gg) => gg.name.toLowerCase() === (act.target ?? act.name ?? '').toLowerCase());
+      if (!g || g.dissolved) return { ok: false, error: `Unknown group "${act.target ?? act.name}".` };
+      const knows = Object.keys(g.members).some((m) => a.knownAgents[m]) || a.groupId === g.id;
+      if (!knows) return { ok: false, error: 'You have never met any member of that group.' };
+      return t({ group: g.id }, true);
+    }
+  }
+  return { ok: false, error: `Unsupported action "${(act as any).type}".` };
+}
+
+function makeSite(sim: Simulation, a: Agent, type: string, x: number, y: number, forGroup: boolean, label?: string): Structure {
+  const def = STRUCTURES[type];
+  return {
+    id: sim.newId(type.slice(0, 5)), type, x, y, w: def.w, h: def.h, ownerId: a.id, groupId: forGroup ? a.groupId : null,
+    complete: false, labor: 0, delivered: {}, hp: Math.round(def.hp * 0.3), maxHp: def.hp, inventory: {}, label: label?.slice(0, 80), createdTick: sim.tick, contributors: {},
+  };
+}
+
+function linePoints(x0: number, y0: number, x1: number, y1: number): [number, number][] {
+  const pts: [number, number][] = [];
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy, x = x0, y = y0;
+  for (let i = 0; i < 64; i++) {
+    pts.push([x, y]);
+    if (x === x1 && y === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x += sx; }
+    if (e2 <= dx) { err += dx; y += sy; }
+  }
+  return pts;
+}
+
+function leastExploredDirection(sim: Simulation, a: Agent): typeof DIRECTIONS[number] {
+  const chunkW = Math.ceil(sim.world.w / 8);
+  let best: typeof DIRECTIONS[number] = 'north', bestScore = -1;
+  DIRECTIONS.forEach((d, i) => {
+    const ang = (i * Math.PI) / 4 - Math.PI / 2;
+    let unexplored = 0;
+    for (let r = 8; r <= 40; r += 8) {
+      const x = Math.floor((a.x + Math.cos(ang) * r) / 8), y = Math.floor((a.y + Math.sin(ang) * r) / 8);
+      if (x < 0 || y < 0 || x >= chunkW || y * 8 >= sim.world.h) continue;
+      const tx = Math.floor(a.x + Math.cos(ang) * r), ty = Math.floor(a.y + Math.sin(ang) * r);
+      if (!sim.world.mainland[sim.world.idx(Math.max(0, Math.min(sim.world.w - 1, tx)), Math.max(0, Math.min(sim.world.h - 1, ty)))]) continue;
+      if (!a.explored[y * chunkW + x]) unexplored++;
+    }
+    const score = unexplored + sim.rng.next() * 0.5;
+    if (score > bestScore) { bestScore = score; best = d; }
+  });
+  return best;
+}
+
+function pickAnimal(sim: Simulation, a: Agent, id?: string | null) {
+  const r = sim.visionRadius(a);
+  let best = null as null | typeof sim.world.animals[number], bd = Infinity;
+  for (const an of sim.world.animals) {
+    if (an.hp <= 0) continue;
+    if (id && an.id !== id && an.kind !== id) continue;
+    const d = dist(a, an.x, an.y);
+    if (d <= r && d < bd) { bd = d; best = an; }
+  }
+  return best;
+}
+
+// ====================================================================== step
+
+export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
+  const act = t.action;
+  const d = t.data;
+  if (d.holdUntil && sim.tick < d.holdUntil && !d.reflex) { a.anim = 'idle'; return 'running'; }
+
+  switch (t.type) {
+    case 'move_to': {
+      const r = moveToward(sim, a, d.x, d.y, act.target?.startsWith('agent_') ? 1.8 : 0.6);
+      if (r === 'arrived') return done(sim, a, `Arrived at ${d.label}.`);
+      if (r === 'blocked') return fail(sim, a, t, `No path to ${d.label} (blocked by water, cliffs or walls).`);
+      if (act.target?.startsWith('agent_') && sim.tick % 10 === 0) {
+        const p = knownAgentPos(sim, a, act.target);
+        if (p) { d.x = p.x; d.y = p.y; }
+      }
+      if (sim.tick - t.startedTick > 900) return fail(sim, a, t, 'Gave up travelling: the journey took too long.');
+      return 'running';
+    }
+    case 'explore': {
+      const r = moveToward(sim, a, d.x, d.y, 1);
+      if (r === 'arrived') return done(sim, a, `Explored ${d.dir}; now at (${Math.floor(a.x)},${Math.floor(a.y)}) in ${sim.world.regionName(a.x, a.y)}.`);
+      if (r === 'blocked') return fail(sim, a, t, `Could not continue exploring ${d.dir}: the way is blocked.`);
+      if (sim.tick - t.startedTick > 500) return done(sim, a, `Explored ${d.dir} as far as practical; now at (${Math.floor(a.x)},${Math.floor(a.y)}).`);
+      return 'running';
+    }
+    case 'follow': {
+      const tgt = sim.agentById.get(act.target!);
+      if (!tgt || !tgt.alive) return fail(sim, a, t, 'The person you were following is gone.');
+      if (dist(a, tgt.x, tgt.y) > sim.visionRadius(a) + 2) return fail(sim, a, t, `You lost sight of ${sim.nameFor(a, tgt.id)}.`);
+      if (sim.tick >= d.until) return done(sim, a, `Stopped following ${sim.nameFor(a, tgt.id)}.`);
+      const r = moveToward(sim, a, tgt.x, tgt.y, 1.8);
+      if (r === 'arrived') a.anim = 'idle';
+      return 'running';
+    }
+    case 'flee': {
+      let threat: { x: number; y: number } | null = null;
+      const tg = act.target ? sim.agentById.get(act.target) : a.lastAttackedBy ? sim.agentById.get(a.lastAttackedBy) : undefined;
+      if (tg?.alive) threat = tg;
+      else {
+        const wolf = sim.world.animals.find((an) => an.hp > 0 && an.targetAgent === a.id);
+        if (wolf) threat = wolf;
+      }
+      if (!threat) return done(sim, a, 'No visible threat; stopped running.');
+      if (dist(a, threat.x, threat.y) > 16 || sim.tick >= d.until) return done(sim, a, `Escaped to (${Math.floor(a.x)},${Math.floor(a.y)}).`);
+      if (!d.dest || sim.tick % 8 === 0) {
+        const dx = a.x - threat.x, dy = a.y - threat.y, len = Math.hypot(dx, dy) || 1;
+        const p = sim.world.nearestPassable(a.x + (dx / len) * 14, a.y + (dy / len) * 14, 6) ?? sim.world.nearestPassable(a.x + (dy / len) * 10, a.y - (dx / len) * 10, 6);
+        d.dest = p ? [p[0] + 0.5, p[1] + 0.5] : null;
+      }
+      if (!d.dest) return fail(sim, a, t, 'Cornered: nowhere to flee.');
+      const r = moveToward(sim, a, d.dest[0], d.dest[1], 0.6, 1.25);
+      if (r !== 'moving') d.dest = null;
+      return 'running';
+    }
+    case 'wait': case 'guard': {
+      if (t.type === 'guard') {
+        if (dist(a, d.x, d.y) > 1) { const r = moveToward(sim, a, d.x, d.y, 0.8); if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the guard post.'); return 'running'; }
+        const tower = sim.world.structureAt(Math.floor(d.x), Math.floor(d.y));
+        d.onTower = !!(tower && tower.type === 'watchtower' && tower.complete) || !!sim.nearStructure(a, 'watchtower', 1, true);
+        // detect hostiles approaching
+        if (sim.tick % 5 === 0) {
+          for (const id of sim.world.agentsNear(a.x, a.y, d.onTower ? 14 : 8)) {
+            const o = sim.agentById.get(id)!;
+            if (!o.alive || o.id === a.id || o.groupId === a.groupId && a.groupId) continue;
+            const hostileGroup = a.groupId && o.groupId && sim.groups.get(a.groupId)?.relations[o.groupId] === 'hostile';
+            if (hostileGroup || o.anim === 'attack' || sim.rel(a, o.id).trust < -30) { sim.trigger(a, 'immediate_threat'); break; }
+          }
+        }
+      }
+      a.anim = 'idle';
+      if (sim.tick >= d.until) return done(sim, a, t.type === 'guard' ? 'Finished guard duty.' : 'Finished waiting.');
+      return 'running';
+    }
+    case 'continue': return 'done';
+    case 'gather': return stepGather(sim, a, t);
+    case 'drink': case 'collect_water': {
+      if (d.mode === 'canteen') {
+        sim.removeItem(a.inventory, 'water', 1); a.hydration = Math.min(100, a.hydration + 35); sim.consumed('water', 1);
+        return done(sim, a, `Drank from your canteen (hydration ${Math.round(a.hydration)}).`);
+      }
+      if (d.mode === 'travel') {
+        const r = moveToward(sim, a, d.x, d.y, 0.4);
+        if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the water.');
+        if (r === 'moving') return 'running';
+        if (!sim.world.drinkableNear(a.x, a.y)) return fail(sim, a, t, 'There is no drinkable water here.');
+        d.mode = 'source';
+      }
+      a.anim = 'work';
+      if (t.type === 'collect_water') {
+        const n = Math.min(d.cap, sim.fits(a, 'water'));
+        if (n <= 0) return fail(sim, a, t, 'You cannot carry any more.');
+        sim.addItem(a.inventory, 'water', n); sim.produced('water', n);
+        return done(sim, a, `Filled your canteen with ${n} drinks of water.`);
+      }
+      a.hydration = Math.min(100, a.hydration + 6);
+      if (a.hydration >= 99) { sim.consumed('water', 1); return done(sim, a, 'Drank your fill of fresh water.'); }
+      return 'running';
+    }
+    case 'eat': {
+      const item = act.item!;
+      const def = ITEMS[item];
+      let eaten = 0;
+      for (let i = 0; i < d.n; i++) {
+        if (!sim.removeItem(a.inventory, item, 1)) break;
+        eaten++;
+        a.satiety = Math.min(100, a.satiety + (def.satiety ?? 0));
+        a.hydration = Math.min(100, a.hydration + (def.hydration ?? 0));
+        sim.consumed(item, 1); a.stats.foodEaten++;
+        if (def.illnessChance && sim.rng.chance(def.illnessChance)) {
+          a.illness = Math.max(a.illness, 40);
+          sim.feedback(a, `The ${def.name.toLowerCase()} made you ill.`, 'event');
+          sim.remember(a, 'episodic', `I got food poisoning from eating ${def.name.toLowerCase()}.`, 5);
+        }
+      }
+      a.anim = 'eat';
+      sim.ensureEquipValid(a);
+      return done(sim, a, `Ate ${eaten} ${def.name.toLowerCase()} (satiety ${Math.round(a.satiety)}).`);
+    }
+    case 'hunt': {
+      const an = sim.world.animals.find((x) => x.id === d.animal);
+      if (!an || an.hp <= 0) return fail(sim, a, t, 'The animal is gone.');
+      if (sim.tick > d.until || dist(a, an.x, an.y) > 18) return fail(sim, a, t, `The ${an.kind} got away.`);
+      const wpn = weaponOf(sim, a);
+      if (dist(a, an.x, an.y) > wpn.range) { moveToward(sim, a, an.x, an.y, wpn.range * 0.9, 1.1); return 'running'; }
+      d.cooldown = (d.cooldown ?? 0) - 1;
+      if (d.cooldown > 0) return 'running';
+      d.cooldown = wpn.ranged ? 3 : 2;
+      if (attackAnimal(sim, a, an)) {
+        an.hp = 0;
+        const drops = ANIMALS[an.kind].drops;
+        const bonus = a.inventory.knife ? 1 : 0;
+        const got: string[] = [];
+        for (const [item, q0] of Object.entries(drops)) {
+          const q = Math.min(q0 + (item === 'raw_meat' ? bonus : 0), sim.fits(a, item));
+          if (q > 0) { sim.addItem(a.inventory, item, q); sim.produced(item, q); got.push(`${q} ${item}`); }
+        }
+        sim.emit({ type: 'hunt', text: `${a.name} killed a ${an.kind}.`, importance: 1, actors: [a.id], x: an.x, y: an.y, radius: 6, wtext: `{0} killed a ${an.kind}.` });
+        a.combatTarget = null;
+        return done(sim, a, `You killed the ${an.kind} and butchered it: ${got.join(', ') || 'nothing you could carry'}.`);
+      }
+      return 'running';
+    }
+    case 'fish': {
+      if (!d.fishing) {
+        const r = moveToward(sim, a, d.x, d.y, 0.4);
+        if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the shore.');
+        if (r === 'moving') return 'running';
+        d.fishing = true; d.until = sim.tick + d.minutes;
+      }
+      a.anim = 'work';
+      if (sim.tick % 12 === 0) {
+        const reg = sim.world.region[sim.world.idx(Math.floor(a.x), Math.floor(a.y))] ?? 0;
+        const stock = sim.fishStock[reg] ?? 0.5;
+        const tool = a.inventory.fishing_rod ? 0.4 : a.inventory.spear ? 0.2 : 0.08;
+        if (sim.rng.chance((tool + a.skills.fishing / 250) * stock)) {
+          if (sim.fits(a, 'raw_fish') > 0) { sim.addItem(a.inventory, 'raw_fish', 1); sim.produced('raw_fish', 1); d.caught = (d.caught ?? 0) + 1; sim.fishStock[reg] = Math.max(0.05, stock - 0.015); }
+        }
+        sim.skillUp(a, 'fishing', 0.2);
+      }
+      if (sim.tick >= d.until) return done(sim, a, `Finished fishing: caught ${d.caught ?? 0} fish.`);
+      return 'running';
+    }
+    case 'sleep': {
+      if (d.shelter && !d.inside) {
+        const s = sim.world.structures.get(d.shelter);
+        if (!s) return fail(sim, a, t, 'The shelter is gone.');
+        const r = approachStructure(sim, a, s, 1.2);
+        if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the shelter.');
+        if (r === 'moving') return 'running';
+        d.inside = true;
+        a.sleepingIn = s.id;
+      }
+      if (!a.sleeping) {
+        a.sleeping = true;
+        if (!a.sleepingIn) { const s = sim.world.structureAt(Math.floor(a.x), Math.floor(a.y)); if (s && s.complete && STRUCTURES[s.type].shelter) a.sleepingIn = s.id; }
+      }
+      a.anim = 'sleep';
+      if (a.energy >= 99 || sim.tick >= d.until) {
+        a.sleeping = false; a.sleepingIn = null;
+        return done(sim, a, `Woke up rested (energy ${Math.round(a.energy)}).`);
+      }
+      return 'running';
+    }
+    case 'craft': {
+      const r = RECIPES[d.item];
+      if (d.station) {
+        const s = sim.world.structures.get(d.station);
+        if (!s) return fail(sim, a, t, 'The crafting station is gone.');
+        const ar = approachStructure(sim, a, s, 2);
+        if (ar === 'blocked') return fail(sim, a, t, 'Cannot reach the crafting station.');
+        if (ar === 'moving') return 'running';
+        if (r.station === 'campfire' && (s.litUntil ?? 0) <= sim.tick) return fail(sim, a, t, 'The campfire has gone out. Add fuel (2 wood) first.');
+      }
+      a.anim = 'work';
+      d.progress += workSpeed(a, r.skill === 'cooking' ? 'cooking' : r.skill === 'medicine' ? 'medicine' : 'crafting');
+      if (d.progress < r.minutes) return 'running';
+      d.progress = 0;
+      for (const [k, q] of Object.entries(r.inputs)) if ((a.inventory[k] ?? 0) < q) return d.made ? done(sim, a, `Made ${d.made * r.qty} ${ITEMS[d.item].name.toLowerCase()} before running out of ${k}.`) : fail(sim, a, t, `Missing ${k}.`);
+      for (const [k, q] of Object.entries(r.inputs)) { sim.removeItem(a.inventory, k, q); sim.consumed(k, q); }
+      sim.addItem(a.inventory, d.item, r.qty); sim.produced(d.item, r.qty);
+      sim.ensureEquipValid(a);
+      sim.skillUp(a, r.skill === 'cooking' ? 'cooking' : r.skill === 'medicine' ? 'medicine' : 'crafting', 0.6);
+      d.made++;
+      if (d.made >= d.n) {
+        if (ITEMS[d.item].damage && !a.equipped.weapon) a.equipped.weapon = d.item;
+        if (ITEMS[d.item].armor && !a.equipped.armor) a.equipped.armor = d.item;
+        return done(sim, a, `Crafted ${d.made * r.qty} ${ITEMS[d.item].name.toLowerCase()}.`);
+      }
+      return 'running';
+    }
+    case 'treat': {
+      const p = sim.agentById.get(d.patient);
+      if (!p || !p.alive) return fail(sim, a, t, 'Your patient is gone.');
+      if (p.id !== a.id) {
+        if (dist(a, p.x, p.y) > 1.6) { const r = moveToward(sim, a, p.x, p.y, 1.4); if (r === 'blocked' || sim.tick - t.startedTick > 120) return fail(sim, a, t, 'Could not reach your patient.'); return 'running'; }
+      }
+      a.anim = 'work';
+      d.progress += 1;
+      if (d.progress < 6) return 'running';
+      if (!sim.removeItem(a.inventory, d.item, 1)) return fail(sim, a, t, `You no longer have ${d.item}.`);
+      sim.consumed(d.item, 1);
+      const def = ITEMS[d.item];
+      const tent = sim.nearStructure(p, 'medical_tent', 2, true) ? 2 : 1;
+      const heal = (def.heal ?? 0) * (1 + a.skills.medicine / 100) * tent;
+      p.health = Math.min(100, p.health + heal);
+      if (def.stopsBleeding) p.bleeding = Math.max(0, p.bleeding - (tent > 1 ? 3 : 2));
+      if (def.curesIllness) p.illness = 0;
+      if (d.item === 'herbs') p.illness = Math.max(0, p.illness - 15);
+      sim.skillUp(a, 'medicine', 0.8);
+      if (p.id !== a.id) {
+        a.stats.treated++;
+        sim.counters.medicalAssists++;
+        sim.adjustRel(p, a.id, { gratitude: 20, trust: 12, affinity: 10 }, 'treated my injuries');
+        sim.remember(p, 'social', `${sim.nameFor(p, a.id)} treated me with ${def.name.toLowerCase()}.`, 7, 'witnessed', [a.id]);
+        sim.feedback(p, `${sim.nameFor(p, a.id)} treated you with ${def.name.toLowerCase()}.`, 'event');
+        sim.remember(a, 'social', `I treated ${sim.nameFor(a, p.id)} with ${def.name.toLowerCase()}.`, 5, 'self', [p.id]);
+        sim.emit({ type: 'medical', text: `${a.name} treated ${p.name} with ${def.name.toLowerCase()}.`, importance: 4, actors: [a.id, p.id], x: p.x, y: p.y, radius: 6, wtext: '{0} tended to {1}\'s wounds.' });
+      }
+      return done(sim, a, `Treated ${p.id === a.id ? 'yourself' : sim.nameFor(a, p.id)} with ${def.name.toLowerCase()} (health ${Math.round(p.health)}).`);
+    }
+    case 'search': {
+      const c = sim.world.containers.find((cc) => cc.id === d.container)!;
+      if (dist(a, c.x + 0.5, c.y + 0.5) > 1.5) {
+        const r = moveToward(sim, a, c.x + 0.5, c.y + 0.5, 1.2);
+        if (r === 'blocked') return fail(sim, a, t, 'Cannot reach that container.');
+        if (sim.tick - t.startedTick > 400) return fail(sim, a, t, 'Gave up trying to reach the container.');
+        return 'running';
+      }
+      a.anim = 'work';
+      if (++d.progress < 8) return 'running';
+      const got: string[] = [];
+      for (const [item, q] of Object.entries(c.inventory)) {
+        const n = Math.min(q, sim.fits(a, item));
+        if (n > 0) { sim.removeItem(c.inventory, item, n); sim.addItem(a.inventory, item, n); got.push(`${n} ${ITEMS[item].name.toLowerCase()}`); }
+      }
+      c.searchedBy.push(a.id);
+      sim.dirty.containers = true;
+      const left = Object.keys(c.inventory).length;
+      a.knownPlaces['cont:' + c.id] = { id: c.id, name: `${c.kind}${left ? '' : ' (empty)'}`, kind: 'container', x: c.x, y: c.y, source: 'seen', tick: sim.tick };
+      if (got.length) {
+        sim.remember(a, 'episodic', `I searched a ${c.kind} at (${c.x},${c.y}) and found: ${got.join(', ')}.`, 5, 'self');
+        sim.emit({ type: 'scavenge', text: `${a.name} scavenged ${got.join(', ')} from a ${c.kind}.`, importance: 2, actors: [a.id], x: c.x, y: c.y, radius: 5, wtext: `{0} searched a ${c.kind}.` });
+      }
+      if (!a.equipped.weapon) for (const wpn of ['pistol', 'sword', 'spear', 'axe', 'knife']) if (a.inventory[wpn]) { if (wpn !== 'pistol' || a.inventory.bullets) { a.equipped.weapon = wpn; break; } }
+      if (!a.equipped.armor) for (const arm of ['riot_vest', 'leather_armor']) if (a.inventory[arm]) { a.equipped.armor = arm; break; }
+      return done(sim, a, got.length ? `Searched the ${c.kind}: found ${got.join(', ')}${left ? ' (left some behind: too heavy)' : ''}.` : `The ${c.kind} was empty.`);
+    }
+    case 'pick_up': case 'loot': {
+      let src: { id: string; x: number; y: number; inventory: Record<string, number> } | undefined;
+      let isCorpse = false;
+      if (d.target) {
+        src = sim.world.corpses.get(d.target) ?? sim.world.ground.get(d.target);
+        isCorpse = sim.world.corpses.has(d.target);
+      } else {
+        let bd = Infinity;
+        for (const g of [...sim.world.ground.values(), ...sim.world.corpses.values()]) {
+          const dd = dist(a, g.x, g.y);
+          if (dd < bd && dd < 8 && Object.keys(g.inventory).length) { bd = dd; src = g; isCorpse = sim.world.corpses.has(g.id); }
+        }
+      }
+      if (!src) return fail(sim, a, t, 'Nothing to pick up nearby.');
+      if (dist(a, src.x, src.y) > 1.4) {
+        const r = moveToward(sim, a, src.x, src.y, 1.2);
+        if (r === 'blocked' || sim.tick - t.startedTick > 200) return fail(sim, a, t, 'Cannot reach it.');
+        return 'running';
+      }
+      const got: string[] = [];
+      const wanted = act.item ? [act.item] : Object.keys(src.inventory);
+      for (const item of wanted) {
+        const q = src.inventory[item] ?? 0;
+        const n = Math.min(q, act.item && act.quantity ? act.quantity : q, sim.fits(a, item));
+        if (n > 0) { sim.removeItem(src.inventory, item, n); sim.addItem(a.inventory, item, n); got.push(`${n} ${ITEMS[item]?.name.toLowerCase() ?? item}`); }
+      }
+      if (!isCorpse && Object.keys(src.inventory).length === 0) sim.world.ground.delete(src.id);
+      sim.dirty.structures = true;
+      if (isCorpse) {
+        const c = sim.world.corpses.get(src.id)!;
+        sim.emit({ type: 'looting', text: `${a.name} looted the body of ${c.name}: ${got.join(', ') || 'nothing'}.`, importance: 4, actors: [a.id, c.agentId], x: c.x, y: c.y, radius: 7, wtext: '{0} looted the body of {1}.' });
+      }
+      return got.length ? done(sim, a, `Picked up ${got.join(', ')}.`) : fail(sim, a, t, 'Could not carry anything more.');
+    }
+    case 'drop': {
+      const item = act.item!;
+      const q = Math.min(a.inventory[item] ?? 0, act.quantity ?? a.inventory[item] ?? 0);
+      if (q <= 0) return fail(sim, a, t, `You have no ${item}.`);
+      sim.removeItem(a.inventory, item, q);
+      sim.ensureEquipValid(a);
+      const gid = sim.newId('ground');
+      sim.world.ground.set(gid, { id: gid, x: a.x, y: a.y, inventory: { [item]: q }, droppedTick: sim.tick, droppedBy: a.id });
+      sim.dirty.structures = true;
+      return done(sim, a, `Dropped ${q} ${ITEMS[item]?.name.toLowerCase() ?? item} (${gid}).`);
+    }
+    case 'equip': {
+      const def = ITEMS[act.item!];
+      if (def.armor) a.equipped.armor = act.item!; else a.equipped.weapon = act.item!;
+      return done(sim, a, `Equipped ${def.name.toLowerCase()}.`);
+    }
+    case 'store': case 'take': return stepStorage(sim, a, t);
+    case 'steal': {
+      if (d.structure) return stepStorage(sim, a, t);
+      const tgt = sim.agentById.get(act.target!)!;
+      if (!tgt.alive) return fail(sim, a, t, 'They are dead (loot the body instead).');
+      if (dist(a, tgt.x, tgt.y) > 1.5) {
+        if (sim.tick > d.until) return fail(sim, a, t, 'Could not get close enough.');
+        const r = moveToward(sim, a, tgt.x, tgt.y, 1.2);
+        if (r === 'blocked') return fail(sim, a, t, 'Cannot reach them.');
+        return 'running';
+      }
+      return stepStealPerson(sim, a, tgt, t);
+    }
+    case 'plant': case 'harvest': case 'add_fuel': case 'contribute': case 'repair': case 'attack_structure': case 'build':
+      return stepConstruction(sim, a, t);
+    case 'attack': return stepAttack(sim, a, t);
+    case 'surrender': {
+      const to = act.target ?? a.lastAttackedBy ?? null;
+      a.surrenderedTo = to ?? 'all'; a.surrenderTick = sim.tick;
+      if (a.task && a.task !== t && a.task.type === 'attack') a.task = null;
+      a.combatTarget = null;
+      const tgt = to ? sim.agentById.get(to) : undefined;
+      sim.emit({ type: 'surrender', text: `${a.name} surrendered${tgt ? ` to ${tgt.name}` : ''}.`, importance: 5, actors: tgt ? [a.id, tgt.id] : [a.id], x: a.x, y: a.y, radius: 8, wtext: tgt ? '{0} surrendered to {1}.' : '{0} raised their hands in surrender.' });
+      if (tgt) { sim.feedback(tgt, `${sim.nameFor(tgt, a.id)} surrendered to you.`, 'event'); sim.trigger(tgt, 'immediate_threat'); }
+      if (act.message) deliverSpeech(sim, a, act.message, to);
+      return done(sim, a, 'You surrendered.');
+    }
+    // ------------------------------------------------ social
+    case 'talk': {
+      const tgt = sim.agentById.get(act.target!)!;
+      if (!tgt.alive) return fail(sim, a, t, `${sim.nameFor(a, tgt.id)} is dead.`);
+      if (!d.delivered) {
+        if (dist(a, tgt.x, tgt.y) > TALK_RANGE) {
+          if (sim.tick > d.until) return fail(sim, a, t, `Could not catch up with ${sim.nameFor(a, tgt.id)} to talk.`);
+          const p = knownAgentPos(sim, a, tgt.id);
+          if (!p) return fail(sim, a, t, `You do not know where ${sim.nameFor(a, tgt.id)} is.`);
+          const r = moveToward(sim, a, p.x, p.y, TALK_RANGE - 0.8);
+          if (r === 'blocked') return fail(sim, a, t, `Cannot reach ${sim.nameFor(a, tgt.id)}.`);
+          if (r === 'arrived' && !p.visible) return fail(sim, a, t, `${sim.nameFor(a, tgt.id)} is not where you last saw them.`);
+          return 'running';
+        }
+        faceTowards(a, tgt.x, tgt.y);
+        deliverSpeech(sim, a, act.message!, tgt.id);
+        d.delivered = true;
+        a.anim = 'talk';
+        return done(sim, a, null);
+      }
+      return 'done';
+    }
+    case 'say': deliverSpeech(sim, a, act.message!, null); a.anim = 'talk'; return done(sim, a, null);
+    case 'end_conversation': {
+      if (act.message) deliverSpeech(sim, a, act.message, null);
+      leaveConversation(sim, a);
+      return done(sim, a, 'You ended the conversation.');
+    }
+    case 'give': case 'pay': case 'offer_trade': case 'propose_agreement': case 'share_location': case 'invite_to_group': {
+      const tgt = sim.agentById.get(act.target!)!;
+      if (!tgt.alive) return fail(sim, a, t, 'They are dead.');
+      const reach = t.type === 'give' || t.type === 'pay' ? 2 : TALK_RANGE;
+      if (dist(a, tgt.x, tgt.y) > reach) {
+        if (sim.tick > d.until) return fail(sim, a, t, `Could not reach ${sim.nameFor(a, tgt.id)}.`);
+        const p = knownAgentPos(sim, a, tgt.id);
+        if (!p) return fail(sim, a, t, 'You lost track of them.');
+        const r = moveToward(sim, a, p.x, p.y, reach - 0.4);
+        if (r === 'blocked') return fail(sim, a, t, `Cannot reach ${sim.nameFor(a, tgt.id)}.`);
+        if (r === 'arrived' && !p.visible) return fail(sim, a, t, `${sim.nameFor(a, tgt.id)} is not where you last saw them.`);
+        return 'running';
+      }
+      faceTowards(a, tgt.x, tgt.y);
+      return stepSocialExchange(sim, a, tgt, t);
+    }
+    case 'respond': {
+      const p = sim.proposals.get(act.proposalId!)!;
+      if (p.kind === 'group') {
+        const err = castVote(sim, a, p, act.accept === false || act.vote === 'no' ? 'no' : 'yes');
+        return err ? fail(sim, a, t, err) : done(sim, a, `Voted on ${p.id}.`);
+      }
+      const err = respondToProposal(sim, a, p, act.accept !== false && act.vote !== 'no', act.message);
+      return err ? fail(sim, a, t, err) : done(sim, a, `You ${act.accept === false ? 'rejected' : 'accepted'} proposal ${p.id}.`);
+    }
+    case 'vote': {
+      const p = sim.proposals.get(act.proposalId!)!;
+      const err = castVote(sim, a, p, act.vote === 'no' || act.accept === false ? 'no' : 'yes');
+      return err ? fail(sim, a, t, err) : done(sim, a, `Voted ${act.vote ?? 'yes'} on ${p.id}.`);
+    }
+    case 'create_group': {
+      const err = createGroup(sim, a, act.name ?? act.text ?? '', act.text ?? act.terms ?? '', act.value, act.kind);
+      return err ? fail(sim, a, t, err) : done(sim, a, `You founded ${act.name}.`);
+    }
+    case 'join_group': {
+      const g = sim.groups.get(d.group)!;
+      const err = requestJoin(sim, a, g);
+      return err ? fail(sim, a, t, err) : done(sim, a, a.groupId === g.id ? `You joined ${g.name}.` : `You asked to join ${g.name}; members will decide.`);
+    }
+    case 'leave_group': {
+      const err = leaveGroup(sim, a, act.text ? `(${act.text.slice(0, 100)})` : '');
+      return err ? fail(sim, a, t, err) : done(sim, a, 'You left your group.');
+    }
+    case 'group_propose': {
+      const err = groupPropose(sim, a, act.kind ?? '', { target: act.target, text: act.text ?? act.terms, value: act.value, role: act.role, amount: act.quantity });
+      return err ? fail(sim, a, t, err) : done(sim, a, 'Your proposal was put to the group.');
+    }
+  }
+  return fail(sim, a, t, `Unsupported task ${t.type}.`);
+}
+
+function stepGather(sim: Simulation, a: Agent, t: Task): Step {
+  const d = t.data;
+  let node = sim.world.nodes[d.nodeId];
+  const def = NODES[node.kind];
+  if (dist(a, node.x + 0.5, node.y + 0.5) > 1.6) {
+    const r = moveToward(sim, a, node.x + 0.5, node.y + 0.5, 1.4);
+    if (r === 'blocked' || sim.tick - t.startedTick > 600) {
+      d.tried.push(node.id);
+      const next = nearestKnownNode(sim, a, d.resource, 60, new Set(d.tried));
+      if (!next || d.tried.length > 4) return fail(sim, a, t, `Could not reach a ${d.resource} source.`);
+      d.nodeId = next.id;
+    }
+    return 'running';
+  }
+  if (node.amount < 1) {
+    a.knownNodes[node.id] = { k: node.kind, x: node.x, y: node.y, seen: sim.tick, a: 0 };
+    d.tried.push(node.id);
+    const next = nearestKnownNode(sim, a, d.resource, 25, new Set(d.tried));
+    if (!next || d.tried.length > 6) return d.got ? done(sim, a, `Gathered ${d.got} ${d.resource}; nearby sources are exhausted.`) : fail(sim, a, t, `The ${d.resource} source is exhausted and no other is known nearby.`);
+    d.nodeId = next.id;
+    return 'running';
+  }
+  faceTowards(a, node.x + 0.5, node.y + 0.5);
+  a.anim = 'work';
+  const skill: Skill = d.resource === 'wood' || d.resource === 'stone' || d.resource === 'metal' || d.resource === 'scrap' ? 'building' : 'foraging';
+  const toolMul = (d.resource === 'wood' && a.inventory.axe) || ((d.resource === 'stone' || d.resource === 'metal') && a.inventory.pickaxe) ? 2 : 1;
+  d.progress += workSpeed(a, skill) * toolMul;
+  if (d.progress < def.minutesPerUnit) return 'running';
+  d.progress = 0;
+  const item = def.yields;
+  if (sim.fits(a, item) < 1) return d.got ? done(sim, a, `Gathered ${d.got} ${d.resource}; you cannot carry more.`) : fail(sim, a, t, 'Your pack is full.');
+  sim.world.setNodeAmount(node, node.amount - 1);
+  sim.dirty.nodes.add(node.id);
+  sim.addItem(a.inventory, item, 1);
+  sim.produced(item, 1);
+  if (item === 'berries' && sim.rng.chance(0.08)) sim.addItem(a.inventory, 'seeds', 1);
+  a.stats.gathered[item] = (a.stats.gathered[item] ?? 0) + 1;
+  sim.skillUp(a, skill, 0.15);
+  a.knownNodes[node.id] = { k: node.kind, x: node.x, y: node.y, seen: sim.tick, a: node.amount };
+  d.got++;
+  if (d.got >= d.want) return done(sim, a, `Gathered ${d.got} ${d.resource}.`);
+  return 'running';
+}
+
+function stepStorage(sim: Simulation, a: Agent, t: Task): Step {
+  const d = t.data, act = t.action;
+  const s = sim.world.structures.get(d.structure);
+  if (!s) return fail(sim, a, t, 'The storage is gone.');
+  const r = approachStructure(sim, a, s, 1.6);
+  if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the storage.');
+  if (r === 'moving') { if (sim.tick - t.startedTick > 500) return fail(sim, a, t, 'Took too long to reach the storage.'); return 'running'; }
+  const isOwner = s.ownerId === a.id || (!!s.groupId && s.groupId === a.groupId);
+  // owner notices thefts since last visit
+  if (isOwner && (s as any).thefts?.length) {
+    const lines = (s as any).thefts as { tick: number; items: string; thief: string | null }[];
+    sim.feedback(a, `Items are missing from ${STRUCTURES[s.type].name} ${s.id}: ${lines.map((l) => l.items).join('; ')}.`, 'event');
+    sim.remember(a, 'episodic', `I discovered items missing from storage ${s.id}: ${lines.map((l) => l.items).join('; ')}. I do not know who took them.`, 7, 'witnessed');
+    (s as any).thefts = [];
+  }
+  const cap = STRUCTURES[s.type].storage ?? 0;
+  if (t.type === 'store') {
+    const items = act.items ?? (act.item ? [{ item: act.item, quantity: act.quantity ?? a.inventory[act.item] ?? 0 }] : []);
+    const moved: string[] = [];
+    for (const { item, quantity } of items) {
+      const q = Math.min(quantity, a.inventory[item] ?? 0, Math.floor((cap - itemWeight(s.inventory)) / (ITEMS[item]?.weight ?? 1)));
+      if (q <= 0) continue;
+      sim.removeItem(a.inventory, item, q); sim.addItem(s.inventory, item, q);
+      moved.push(`${q} ${item}`);
+    }
+    sim.ensureEquipValid(a);
+    if (!moved.length) return fail(sim, a, t, 'Nothing was stored (you lack the items, or the storage is full).');
+    if (!isOwner) sim.feedback(a, `Note: this storage belongs to ${s.groupId ? sim.groups.get(s.groupId)?.name : s.ownerId ? sim.nameFor(a, s.ownerId) : 'nobody'}.`, 'result');
+    sim.emit({ type: 'deposit', text: `${a.name} stored ${moved.join(', ')} in ${STRUCTURES[s.type].name.toLowerCase()} ${s.id}${s.groupId ? ` (${sim.groups.get(s.groupId)?.name})` : ''}.`, importance: 2, actors: [a.id], x: s.x, y: s.y, radius: 5, wtext: `{0} put supplies into a ${STRUCTURES[s.type].name.toLowerCase()}.`, data: { structure: s.id, group: s.groupId } });
+    sim.dirty.structures = true;
+    return done(sim, a, `Stored ${moved.join(', ')}. Storage now holds: ${describeInv(s.inventory)}.`);
+  }
+  // take / steal
+  const theft = t.type === 'steal' || !isOwner;
+  const items = act.items ?? (act.item ? [{ item: act.item, quantity: act.quantity ?? 1 }] : Object.entries(s.inventory).slice(0, 3).map(([item, q]) => ({ item, quantity: q })));
+  const moved: string[] = [];
+  for (const { item, quantity } of items) {
+    const q = Math.min(quantity, s.inventory[item] ?? 0, sim.fits(a, item));
+    if (q <= 0) continue;
+    sim.removeItem(s.inventory, item, q); sim.addItem(a.inventory, item, q);
+    moved.push(`${q} ${item}`);
+  }
+  if (!moved.length) return fail(sim, a, t, `Nothing taken. Storage holds: ${describeInv(s.inventory)}.`);
+  sim.dirty.structures = true;
+  if (theft) {
+    sim.counters.thefts++; a.stats.stolen++;
+    const ownerName = s.groupId ? sim.groups.get(s.groupId)?.name ?? 'a group' : s.ownerId ? sim.agentById.get(s.ownerId)?.name ?? 'someone' : 'nobody';
+    const ev = sim.emit({ type: 'theft', text: `${a.name} took ${moved.join(', ')} from storage belonging to ${ownerName} without permission.`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 7, wtext: `{0} took supplies from a ${STRUCTURES[s.type].name.toLowerCase()} that is not theirs.`, witnessImportance: 6, data: { structure: s.id } });
+    void ev;
+    (s as any).thefts = [...((s as any).thefts ?? []), { tick: sim.tick, items: moved.join(', '), thief: null }];
+    for (const id of sim.world.agentsNear(s.x, s.y, 7)) {
+      const w = sim.agentById.get(id)!;
+      if (w.id !== a.id && w.alive && !w.sleeping) sim.adjustRel(w, a.id, { trust: -15, suspicion: 20 }, 'saw them take from storage that was not theirs');
+    }
+  } else {
+    sim.emit({ type: 'withdrawal', text: `${a.name} took ${moved.join(', ')} from ${s.groupId ? sim.groups.get(s.groupId)?.name + ' communal' : 'their own'} storage.`, importance: 1, actors: [a.id], x: s.x, y: s.y, radius: 5, wtext: `{0} took supplies from a ${STRUCTURES[s.type].name.toLowerCase()}.`, data: { structure: s.id, group: s.groupId } });
+  }
+  return done(sim, a, `Took ${moved.join(', ')}.`);
+}
+
+function describeInv(inv: Record<string, number>) {
+  const e = Object.entries(inv);
+  return e.length ? e.map(([k, v]) => `${v} ${k}`).join(', ') : 'nothing';
+}
+
+function stepConstruction(sim: Simulation, a: Agent, t: Task): Step {
+  const d = t.data, act = t.action;
+  const sid = t.type === 'build' ? (d.sites as string[]).find((id) => { const s = sim.world.structures.get(id); return s && !s.complete; }) : d.structure;
+  if (t.type === 'build' && !sid) return done(sim, a, `Finished building.`);
+  const s = sim.world.structures.get(sid);
+  if (!s) return fail(sim, a, t, 'The structure no longer exists.');
+  const def = STRUCTURES[s.type];
+  const r = approachStructure(sim, a, s, 1.7);
+  if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the site.');
+  if (r === 'moving') { if (sim.tick - t.startedTick > 600) return fail(sim, a, t, 'Took too long to reach the site.'); return 'running'; }
+  faceTowards(a, s.x + s.w / 2, s.y + s.h / 2);
+  switch (t.type) {
+    case 'add_fuel': {
+      sim.removeItem(a.inventory, 'wood', 2); sim.consumed('wood', 2);
+      s.litUntil = Math.max(sim.tick, s.litUntil ?? 0) + MINUTES_PER_DAY;
+      sim.dirty.structures = true;
+      return done(sim, a, 'The campfire is burning (fuel for about a day).');
+    }
+    case 'plant': {
+      a.anim = 'work';
+      if (++d.progress < 15) return 'running';
+      if (!sim.removeItem(a.inventory, 'seeds', 2)) return fail(sim, a, t, 'You no longer have 2 seeds.');
+      sim.consumed('seeds', 2);
+      s.plantedTick = sim.tick;
+      const growth = MINUTES_PER_DAY * 2 / Math.max(0.3, sim.config.regeneration) * (1 - a.skills.farming / 300);
+      s.cropReadyTick = sim.tick + Math.round(growth);
+      (s as any).farmer = a.id;
+      sim.skillUp(a, 'farming', 1);
+      sim.dirty.structures = true;
+      return done(sim, a, `Planted seeds in ${s.id}. Crops will be ready around Day ${Math.floor((s.cropReadyTick + 360) / MINUTES_PER_DAY) + 1}.`);
+    }
+    case 'harvest': {
+      a.anim = 'work';
+      if (++d.progress < 20) return 'running';
+      const base = 8 + Math.round(sim.rng.next() * 5);
+      const q = Math.round(base * (a.inventory.hoe ? 1.3 : 1) * (1 + a.skills.farming / 200) * Math.min(1.5, sim.config.resourceAbundance));
+      const fit = Math.min(q, sim.fits(a, 'vegetables'));
+      sim.addItem(a.inventory, 'vegetables', fit); sim.produced('vegetables', fit);
+      if (fit < q) sim.addItem(s.inventory, 'vegetables', q - fit);
+      sim.addItem(a.inventory, 'seeds', 3);
+      s.plantedTick = null; s.cropReadyTick = null;
+      sim.skillUp(a, 'farming', 1.5);
+      sim.dirty.structures = true;
+      const owner = s.groupId ? sim.groups.get(s.groupId)?.name : s.ownerId && s.ownerId !== a.id ? sim.agentById.get(s.ownerId)?.name : null;
+      sim.emit({ type: 'harvest', text: `${a.name} harvested ${q} vegetables${owner ? ` from a farm owned by ${owner}` : ''}.`, importance: 3, actors: [a.id], x: s.x, y: s.y, radius: 6, wtext: '{0} harvested crops from a farm plot.', data: { structure: s.id } });
+      return done(sim, a, `Harvested ${q} vegetables and 3 seeds${fit < q ? ` (${q - fit} left in the plot)` : ''}.`);
+    }
+    case 'repair': {
+      a.anim = 'build';
+      const need = Object.entries(def.materials).map(([k, v]) => [k, Math.max(1, Math.ceil(v * 0.2))] as const);
+      if (!d.paid) {
+        for (const [k, v] of need) if ((a.inventory[k] ?? 0) < v) return fail(sim, a, t, `Repair needs ${need.map(([k2, v2]) => `${v2} ${k2}`).join(', ')}.`);
+        for (const [k, v] of need) { sim.removeItem(a.inventory, k, v); sim.consumed(k, v); }
+        d.paid = true;
+      }
+      s.hp = Math.min(s.maxHp, s.hp + 4 * workSpeed(a, 'building'));
+      sim.dirty.structures = true;
+      if (s.hp >= s.maxHp) return done(sim, a, `Repaired ${def.name.toLowerCase()} ${s.id}.`);
+      return 'running';
+    }
+    case 'attack_structure': {
+      d.cooldown = (d.cooldown ?? 0) - 1;
+      if (d.cooldown > 0) return 'running';
+      d.cooldown = 2;
+      if (!d.announced) {
+        d.announced = true;
+        const owner = s.groupId ? sim.groups.get(s.groupId)?.name : s.ownerId ? sim.agentById.get(s.ownerId)?.name : 'nobody';
+        sim.emit({ type: 'sabotage', text: `${a.name} began destroying a ${def.name.toLowerCase()} belonging to ${owner}.`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 10, wtext: `{0} is smashing a ${def.name.toLowerCase()}.`, witnessTrigger: 'immediate_threat' });
+      }
+      if (damageStructure(sim, a, s)) {
+        const spill = { ...s.inventory };
+        sim.world.removeStructure(s.id);
+        if (Object.keys(spill).length) { const gid = sim.newId('ground'); sim.world.ground.set(gid, { id: gid, x: s.x + 0.5, y: s.y + 0.5, inventory: spill, droppedTick: sim.tick, droppedBy: null }); }
+        sim.emit({ type: 'structure_destroyed', text: `${a.name} destroyed a ${def.name.toLowerCase()} at (${s.x},${s.y}).`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 10, wtext: `{0} destroyed a ${def.name.toLowerCase()}.` });
+        sim.dirty.structures = true;
+        return done(sim, a, `Destroyed ${def.name.toLowerCase()} ${s.id}.`);
+      }
+      if (sim.tick - t.startedTick > 300) return done(sim, a, `Stopped attacking ${s.id} (hp ${Math.round(s.hp)}/${s.maxHp}).`);
+      return 'running';
+    }
+    case 'build': case 'contribute': {
+      // deliver materials from own inventory
+      let delivered = '';
+      for (const [k, need] of Object.entries(def.materials)) {
+        const missing = need - (s.delivered[k] ?? 0);
+        if (missing <= 0) continue;
+        const q = Math.min(missing, a.inventory[k] ?? 0);
+        if (q > 0) {
+          sim.removeItem(a.inventory, k, q); sim.consumed(k, q);
+          s.delivered[k] = (s.delivered[k] ?? 0) + q;
+          s.contributors[a.id] = (s.contributors[a.id] ?? 0) + q;
+          delivered += `${q} ${k} `;
+        }
+      }
+      if (delivered && s.ownerId !== a.id) {
+        const owner = s.ownerId ? sim.agentById.get(s.ownerId) : undefined;
+        if (owner?.alive) { sim.adjustRel(owner, a.id, { gratitude: 6, trust: 4 }); sim.remember(owner, 'social', `${sim.nameFor(owner, a.id)} contributed ${delivered.trim()} to my ${def.name.toLowerCase()}.`, 4, 'told:' + a.id, [a.id]); }
+      }
+      const totalNeed = Object.values(def.materials).reduce((x, y) => x + y, 0);
+      const totalHave = Object.entries(def.materials).reduce((x, [k, v]) => x + Math.min(v, s.delivered[k] ?? 0), 0);
+      const frac = totalNeed ? totalHave / totalNeed : 1;
+      const laborCap = def.labor * frac;
+      if (s.labor >= laborCap - 1e-6) {
+        const missing = Object.entries(def.materials).filter(([k, v]) => (s.delivered[k] ?? 0) < v).map(([k, v]) => `${v - (s.delivered[k] ?? 0)} ${k}`);
+        if (t.type === 'build' && (d.sites as string[]).length > 1) {
+          const others = (d.sites as string[]).filter((id) => id !== s.id && !sim.world.structures.get(id)?.complete);
+          if (others.length && missing.length) return fail(sim, a, t, `Construction paused at ${s.id}: still needs ${missing.join(', ')}. Bring materials and use "contribute".`);
+        }
+        return missing.length ? fail(sim, a, t, `Construction of ${def.name.toLowerCase()} ${s.id} paused: it still needs ${missing.join(', ')}. Gather them and "contribute", or ask others to help.`) : 'running';
+      }
+      a.anim = 'build';
+      const speed = workSpeed(a, 'building') * (a.inventory.hammer ? 1.5 : 1);
+      s.labor = Math.min(laborCap, s.labor + speed);
+      s.contributors[a.id] = (s.contributors[a.id] ?? 0) + speed * 0.05;
+      s.hp = Math.max(s.hp, Math.round(def.hp * (0.3 + 0.7 * s.labor / def.labor)));
+      sim.skillUp(a, 'building', 0.1);
+      if (sim.tick % 10 === 0) sim.dirty.structures = true;
+      if (s.labor >= def.labor - 1e-6 && frac >= 1) {
+        s.complete = true; s.completedTick = sim.tick; s.hp = def.hp;
+        if (s.type === 'campfire') s.litUntil = sim.tick + MINUTES_PER_DAY;
+        sim.world.refreshBlocking(s);
+        // anyone standing inside a blocking footprint steps out
+        if (def.blocks) for (const id of sim.world.agentsNear(s.x + s.w / 2, s.y + s.h / 2, Math.max(s.w, s.h) + 1)) {
+          const o = sim.agentById.get(id)!;
+          if (Math.floor(o.x) >= s.x && Math.floor(o.x) < s.x + s.w && Math.floor(o.y) >= s.y && Math.floor(o.y) < s.y + s.h) {
+            const p = sim.world.nearestPassable(o.x, o.y, 4); if (p) { o.x = p[0] + 0.5; o.y = p[1] + 0.5; o.path = null; }
+          }
+        }
+        sim.counters.structuresCompleted++;
+        a.stats.built++;
+        sim.dirty.structures = true;
+        const helpers = Object.keys(s.contributors).filter((id) => id !== a.id);
+        const g = s.groupId ? sim.groups.get(s.groupId) : undefined;
+        sim.emit({ type: 'construction_complete', text: `${a.name}${helpers.length ? ` and ${helpers.length} other${helpers.length > 1 ? 's' : ''}` : ''} completed a ${def.name.toLowerCase()}${g ? ` for ${g.name}` : ''} at (${s.x},${s.y})${s.label ? ` — "${s.label}"` : ''}.`, importance: ['house', 'workshop', 'storehouse', 'watchtower', 'well', 'meeting_area', 'medical_tent'].includes(s.type) ? 5 : s.type === 'grave' ? 6 : 2, actors: [a.id, ...helpers], x: s.x, y: s.y, radius: 8, wtext: `{0} finished building a ${def.name.toLowerCase()}.`, data: { structure: s.id, type: s.type, group: s.groupId } });
+        for (const h of helpers) { const o = sim.agentById.get(h); if (o?.alive) sim.adjustRel(a, h, { affinity: 4, trust: 3 }); if (o?.alive) sim.adjustRel(o, a.id, { affinity: 3 }); }
+        a.knownStructures[s.id] = { type: s.type, x: s.x, y: s.y, owner: s.ownerId, group: s.groupId, seen: sim.tick, complete: true };
+        if (t.type === 'build') {
+          const rest = (d.sites as string[]).filter((id) => !sim.world.structures.get(id)?.complete);
+          if (rest.length) return 'running';
+        }
+        return done(sim, a, `Completed ${def.name.toLowerCase()} ${s.id} at (${s.x},${s.y}).`);
+      }
+      return 'running';
+    }
+  }
+  return 'failed';
+}
+
+function stepAttack(sim: Simulation, a: Agent, t: Task): Step {
+  const d = t.data, act = t.action;
+  const target = act.target!;
+  if (target.startsWith('agent_')) {
+    const tgt = sim.agentById.get(target)!;
+    if (!tgt.alive) { a.combatTarget = null; return done(sim, a, `${sim.nameFor(a, tgt.id)} is dead.`); }
+    if (d.mode !== 'until_dead' && tgt.surrenderedTo && (tgt.surrenderedTo === a.id || tgt.surrenderedTo === 'all')) { a.combatTarget = null; return done(sim, a, `${sim.nameFor(a, tgt.id)} has surrendered to you. You stopped attacking.`); }
+    if (sim.tick > d.until) { a.combatTarget = null; return done(sim, a, 'You broke off the fight.'); }
+    const wpn = weaponOf(sim, a);
+    const dd = dist(a, tgt.x, tgt.y);
+    if (dd > 16 || dd > sim.visionRadius(a) + 2) { a.combatTarget = null; return fail(sim, a, t, `${sim.nameFor(a, tgt.id)} escaped.`); }
+    if (dd > wpn.range) { a.combatTarget = tgt.id; const r = moveToward(sim, a, tgt.x, tgt.y, wpn.range * 0.85, 1.1); if (r === 'blocked') return fail(sim, a, t, 'Cannot reach your target.'); return 'running'; }
+    d.cooldown = (d.cooldown ?? 0) - 1;
+    a.anim = 'attack';
+    if (d.cooldown > 0) return 'running';
+    d.cooldown = wpn.ranged ? 3 : 2;
+    if (!d.announced) {
+      d.announced = true;
+      sim.remember(a, 'episodic', `I attacked ${sim.nameFor(a, tgt.id)}.`, 7, 'self', [tgt.id]);
+    }
+    if (attackAgent(sim, a, tgt)) { a.combatTarget = null; return done(sim, a, `You killed ${sim.nameFor(a, tgt.id)}.`); }
+    if (act.mode === 'single') { a.combatTarget = null; return done(sim, a, 'You struck once.'); }
+    return 'running';
+  }
+  const an = sim.world.animals.find((x) => x.id === target);
+  if (!an || an.hp <= 0) { a.combatTarget = null; return done(sim, a, 'The animal is dead or gone.'); }
+  const wpn = weaponOf(sim, a);
+  if (dist(a, an.x, an.y) > 16 || sim.tick > d.until) return fail(sim, a, t, 'The animal got away.');
+  if (dist(a, an.x, an.y) > wpn.range) { moveToward(sim, a, an.x, an.y, wpn.range * 0.85, 1.1); return 'running'; }
+  d.cooldown = (d.cooldown ?? 0) - 1;
+  if (d.cooldown > 0) return 'running';
+  d.cooldown = 2;
+  if (attackAnimal(sim, a, an)) {
+    an.hp = 0;
+    for (const [item, q] of Object.entries(ANIMALS[an.kind].drops)) { const n = Math.min(q, sim.fits(a, item)); if (n > 0) { sim.addItem(a.inventory, item, n); sim.produced(item, n); } }
+    return done(sim, a, `You killed the ${an.kind}.`);
+  }
+  return 'running';
+}
+
+function stepSocialExchange(sim: Simulation, a: Agent, tgt: Agent, t: Task): Step {
+  const act = t.action;
+  switch (t.type) {
+    case 'give': case 'pay': {
+      const items = t.data.items as { item: string; quantity: number }[];
+      const hv = hasItems(a, items);
+      if (hv) return fail(sim, a, t, hv.replace(a.name, 'You') + '.');
+      for (const it of items) if (!isCurrency(it.item) && sim.fits(tgt, it.item) < it.quantity) return fail(sim, a, t, `${sim.nameFor(a, tgt.id)} cannot carry that much ${it.item}.`);
+      transfer(sim, a, tgt, items);
+      const desc = describeItems(items);
+      a.stats.given += items.reduce((s, i) => s + i.quantity, 0);
+      tgt.stats.received += items.reduce((s, i) => s + i.quantity, 0);
+      sim.counters.gifts++; sim.counters.itemsGiven += items.reduce((s, i) => s + i.quantity, 0);
+      const needy = tgt.satiety < 30 || tgt.hydration < 30 || tgt.health < 40;
+      sim.adjustRel(tgt, a.id, { gratitude: 8 + (needy ? 12 : 0), trust: 5, affinity: 5 }, `gave me ${desc}`);
+      sim.adjustRel(a, tgt.id, { affinity: 2 });
+      sim.remember(tgt, 'social', `${sim.nameFor(tgt, a.id)} gave me ${desc}${needy ? ' when I was in need' : ''}.`, needy ? 8 : 5, 'witnessed', [a.id]);
+      sim.remember(a, 'social', `I gave ${desc} to ${sim.nameFor(a, tgt.id)}.`, 4, 'self', [tgt.id]);
+      sim.feedback(tgt, `${sim.nameFor(tgt, a.id)} gave you ${desc}.`, 'event');
+      if (tgt.reconsiderWhen.includes('item_received')) sim.trigger(tgt, 'item_received');
+      sim.emit({ type: t.type === 'pay' ? 'payment' : 'gift', text: `${a.name} gave ${desc} to ${tgt.name}.`, importance: 3, actors: [a.id, tgt.id], x: a.x, y: a.y, radius: 5, wtext: '{0} handed something to {1}.', data: { items } });
+      if (act.message) deliverSpeech(sim, a, act.message, tgt.id);
+      return done(sim, a, `Gave ${desc} to ${sim.nameFor(a, tgt.id)}.`);
+    }
+    case 'offer_trade': {
+      const p = createProposal(sim, { kind: 'trade', fromId: a.id, toId: tgt.id, groupId: null, expiresTick: sim.tick + 90, give: act.give ?? [], receive: act.receive ?? [] });
+      const text = act.message ?? `I'll give you ${describeItems(act.give ?? [])} for ${describeItems(act.receive ?? [])}.`;
+      deliverSpeech(sim, a, text, tgt.id);
+      sim.feedback(tgt, `Trade offer ${p.id} from ${sim.nameFor(tgt, a.id)}: they give ${describeItems(act.give ?? [])}; they want ${describeItems(act.receive ?? [])}. Answer with respond.`, 'message');
+      sim.trigger(tgt, 'proposal_received');
+      return done(sim, a, `Offered trade ${p.id} to ${sim.nameFor(a, tgt.id)}.`);
+    }
+    case 'propose_agreement': {
+      const p = createProposal(sim, { kind: 'agreement', fromId: a.id, toId: tgt.id, groupId: null, expiresTick: sim.tick + 180, terms: act.terms!, obligation: act.obligation });
+      deliverSpeech(sim, a, act.message ?? act.terms!, tgt.id);
+      sim.feedback(tgt, `Proposal ${p.id} from ${sim.nameFor(tgt, a.id)}: "${act.terms}"${act.obligation && act.obligation.type !== 'none' ? ` [recorded obligation: ${act.obligation.type}${act.obligation.items ? ' ' + describeItems(act.obligation.items) : ''}${act.obligation.dueInDays != null ? ` within ${act.obligation.dueInDays} days` : ''}]` : ''}. Answer with respond.`, 'message');
+      sim.trigger(tgt, 'proposal_received');
+      return done(sim, a, `Proposed agreement ${p.id} to ${sim.nameFor(a, tgt.id)}.`);
+    }
+    case 'share_location': {
+      let place: { id: string; name: string; kind: string; x: number; y: number };
+      if (act.landmark) { const kp = a.knownPlaces[act.landmark]; place = { id: kp.id, name: kp.name, kind: kp.kind, x: kp.x, y: kp.y }; }
+      else { const label = (act.text ?? 'a place').slice(0, 60); place = { id: `told_${a.id}_${Math.floor(act.x!)}_${Math.floor(act.y!)}`, name: label, kind: 'custom', x: Math.floor(act.x!), y: Math.floor(act.y!) }; }
+      if (!tgt.knownPlaces[place.id] || tgt.knownPlaces[place.id].source !== 'seen') tgt.knownPlaces[place.id] = { ...place, source: 'told:' + a.id, tick: sim.tick, note: act.message ?? undefined };
+      sim.remember(tgt, 'semantic', `${sim.nameFor(tgt, a.id)} told me about ${place.name} at (${place.x},${place.y})${act.message ? `: "${act.message.slice(0, 150)}"` : ''}. (Unverified.)`, 5, 'told:' + a.id, [a.id]);
+      sim.feedback(tgt, `${sim.nameFor(tgt, a.id)} told you about ${place.name} at (${place.x},${place.y}) [place id ${place.id}].`, 'message');
+      deliverSpeech(sim, a, act.message ?? `There's ${place.name} at (${place.x},${place.y}).`, tgt.id);
+      return done(sim, a, `Told ${sim.nameFor(a, tgt.id)} about ${place.name}.`);
+    }
+    case 'invite_to_group': {
+      const err = inviteToGroup(sim, a, tgt);
+      if (act.message) deliverSpeech(sim, a, act.message, tgt.id);
+      return err ? fail(sim, a, t, err) : done(sim, a, `Invited ${sim.nameFor(a, tgt.id)} to your group.`);
+    }
+    case 'steal': return 'failed';
+  }
+  return 'failed';
+}
+
+/** Steal from a person (separate because it needs adjacency and is contested). */
+export function stepStealPerson(sim: Simulation, a: Agent, tgt: Agent, t: Task): Step {
+  const act = t.action;
+  const want = act.item && tgt.inventory[act.item] ? act.item : Object.keys(tgt.inventory).sort((x, y) => (ITEMS[y]?.value ?? 0) - (ITEMS[x]?.value ?? 0))[0];
+  if (!want) return fail(sim, a, t, `${sim.nameFor(a, tgt.id)} has nothing to steal.`);
+  const p = tgt.sleeping ? 0.9 : 0.35 + (a.skills.combat - tgt.skills.combat) / 300 + (tgt.anim === 'work' || tgt.anim === 'build' ? 0.15 : 0);
+  const success = sim.rng.chance(p);
+  const noticed = !success || sim.rng.chance(tgt.sleeping ? 0.15 : 0.6);
+  if (success) {
+    const q = Math.min(tgt.inventory[want], act.quantity ?? Math.max(1, Math.ceil(tgt.inventory[want] / 2)), sim.fits(a, want));
+    if (q <= 0) return fail(sim, a, t, 'You cannot carry it.');
+    sim.removeItem(tgt.inventory, want, q); sim.addItem(a.inventory, want, q);
+    sim.ensureEquipValid(tgt);
+    sim.counters.thefts++; a.stats.stolen++;
+    sim.remember(a, 'episodic', `I stole ${q} ${want} from ${sim.nameFor(a, tgt.id)}${noticed ? ' and they noticed' : ' without them noticing'}.`, 7, 'self', [tgt.id]);
+    sim.emit({ type: 'theft', text: `${a.name} stole ${q} ${want} from ${tgt.name}${noticed ? '' : ' unnoticed'}.`, importance: 6, actors: [a.id, tgt.id], x: tgt.x, y: tgt.y, radius: noticed ? 6 : 2, wtext: '{0} stole from {1}.' });
+    if (noticed) {
+      sim.remember(tgt, 'episodic', `${sim.nameFor(tgt, a.id)} stole ${q} ${want} from me.`, 8, 'witnessed', [a.id]);
+      sim.adjustRel(tgt, a.id, { trust: -35, resentment: 25, suspicion: 30 }, 'stole from me');
+      sim.feedback(tgt, `${sim.nameFor(tgt, a.id)} just stole ${q} ${want} from you!`, 'event');
+      sim.trigger(tgt, 'theft_detected');
+    } else {
+      sim.feedback(tgt, `You notice ${q} ${want} missing from your pack.`, 'event');
+      sim.remember(tgt, 'episodic', `${q} ${want} went missing from my pack. I don't know who took it.`, 6, 'witnessed');
+    }
+    return done(sim, a, `Stole ${q} ${want}${noticed ? ' — but you were noticed' : ''}.`);
+  }
+  sim.remember(tgt, 'episodic', `${sim.nameFor(tgt, a.id)} tried to steal from me and failed.`, 8, 'witnessed', [a.id]);
+  sim.adjustRel(tgt, a.id, { trust: -30, resentment: 20, suspicion: 30 }, 'tried to steal from me');
+  sim.feedback(tgt, `${sim.nameFor(tgt, a.id)} tried to steal from you!`, 'event');
+  sim.trigger(tgt, 'theft_detected');
+  sim.emit({ type: 'theft_attempt', text: `${a.name} was caught trying to steal from ${tgt.name}.`, importance: 5, actors: [a.id, tgt.id], x: tgt.x, y: tgt.y, radius: 6, wtext: '{0} was caught trying to steal from {1}.' });
+  return fail(sim, a, t, `${sim.nameFor(a, tgt.id)} caught you trying to steal.`);
+}
+
+export function cancelTask(sim: Simulation, a: Agent, t: Task) {
+  if (t.type === 'sleep' && a.sleeping) { a.sleeping = false; a.sleepingIn = null; }
+  if (t.type === 'attack') a.combatTarget = null;
+  a.path = null;
+  if (!a.sleeping) a.anim = 'idle';
+}
