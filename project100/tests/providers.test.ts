@@ -71,6 +71,32 @@ describe('Anthropic provider (official SDK)', () => {
     expect(out.servedModel).toBe('claude-haiku-4-5');
   });
 
+  it('when a schema is rejected, every concurrent request retries without it (none fails)', async () => {
+    seen.length = 0;
+    const MSG = 'Schemas contains too many optional parameters (72), which would make grammar compilation inefficient. Reduce the number of optional parameters in your tool schemas (limit: 24).';
+    respond = (_u, body) => body.output_config?.format
+      ? { status: 400, json: { type: 'error', error: { type: 'invalid_request_error', message: MSG } } }
+      : { status: 200, json: { id: 'm', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(DECISION) }], usage: { input_tokens: 1, output_tokens: 1 } } };
+    const p = new AnthropicProvider();
+    const outs = await Promise.all(Array.from({ length: 8 }, () => p.complete(req({ model: 'claude-haiku-5-5' }))));
+    expect(outs.every((o) => parseDecisionText(o.text).ok)).toBe(true);
+    // later requests no longer send the schema at all
+    seen.length = 0;
+    await p.complete(req({ model: 'claude-haiku-5-5' }));
+    expect(seen[0].body.output_config?.format).toBeUndefined();
+  });
+
+  it('the decision schema sent by the app would exceed the optional-parameter limit, so decisions are sent without it', () => {
+    const count = (node: any): number => {
+      if (!node || typeof node !== 'object') return 0;
+      let n = 0;
+      if (node.type === 'object' && node.properties) n += Object.keys(node.properties).filter((k) => !(node.required ?? []).includes(k)).length;
+      for (const v of Object.values(node)) n += typeof v === 'object' ? count(v) : 0;
+      return n;
+    };
+    expect(count(decisionJsonSchema())).toBeGreaterThan(24);
+  });
+
   it('classifies rate limits as retryable and never leaks the key in errors', async () => {
     respond = () => ({ status: 429, json: { type: 'error', error: { type: 'rate_limit_error', message: 'slow down sk-ant-test-key-123456789' } }, headers: { 'retry-after': '3' } });
     const err: any = await new AnthropicProvider().complete(req()).catch((e) => e);

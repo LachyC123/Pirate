@@ -24,7 +24,7 @@ export class AnthropicProvider implements Provider {
     return this.client;
   }
 
-  async complete(req: CompletionRequest): Promise<CompletionResponse> {
+  async complete(req: CompletionRequest, degraded: Set<string> = new Set()): Promise<CompletionResponse> {
     if (!this.configured()) throw new ProviderError('ANTHROPIC_API_KEY is not set on the server.', null, false);
     const client = this.getClient();
     const useFallback = process.env.ANTHROPIC_REFUSAL_FALLBACK !== 'off' && !this.noFallback.has(req.model);
@@ -60,10 +60,12 @@ export class AnthropicProvider implements Provider {
     } catch (e: any) {
       if (e instanceof Anthropic.BadRequestError) {
         const m = String(e.message ?? '');
-        // Degrade gracefully on models that reject an optional feature, then retry once.
-        if (/fallback/i.test(m) && !this.noFallback.has(req.model)) { this.noFallback.add(req.model); return this.complete(req); }
-        if (/effort/i.test(m) && !this.noEffort.has(req.model)) { this.noEffort.add(req.model); return this.complete(req); }
-        if (/(output_config|format|schema)/i.test(m) && !this.noSchema.has(req.model)) { this.noSchema.add(req.model); return this.complete(req); }
+        // Degrade gracefully on models that reject an optional feature, then retry. Each request
+        // retries once per feature even if a concurrent request already switched it off.
+        const retry = (feature: string, set: Set<string>) => { set.add(req.model); degraded.add(feature); return this.complete(req, degraded); };
+        if (/fallback/i.test(m) && !degraded.has('fallback')) return retry('fallback', this.noFallback);
+        if (/effort/i.test(m) && !degraded.has('effort')) return retry('effort', this.noEffort);
+        if (/(output_config|format|schema|grammar)/i.test(m) && req.jsonSchema && !degraded.has('schema')) return retry('schema', this.noSchema);
         throw new ProviderError('Bad request: ' + scrubSecrets(m), 400, false);
       }
       if (e instanceof Anthropic.AuthenticationError) throw new ProviderError('Authentication failed: check ANTHROPIC_API_KEY.', 401, false);

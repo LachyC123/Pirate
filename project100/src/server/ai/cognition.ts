@@ -180,7 +180,7 @@ export class Cognition {
     const t0 = Date.now();
     const run = async (attempt: number): Promise<void> => {
       try {
-        const out = await p.complete({ model, system: this.system, user: ctx.text, maxTokens: this.config.maxOutputTokens, effort: a.effort, jsonSchema: provider === 'anthropic' ? this.schema : undefined, timeoutMs: this.config.requestTimeoutSec * 1000, signal: this.aborter.signal });
+        const out = await p.complete({ model, system: this.system, user: ctx.text, maxTokens: this.config.maxOutputTokens, effort: a.effort, jsonSchema: undefined /* the decision schema exceeds Anthropic's optional-parameter limit; replies are parsed and validated instead */, timeoutMs: this.config.requestTimeoutSec * 1000, signal: this.aborter.signal });
         const cost = costOf(provider, out.servedModel || model, out.usage);
         this.budget.settle(res, cost);
         ps.consecutiveFailures = 0;

@@ -16,7 +16,7 @@
 
 **Intelligence**
 - Language-model control of all strategy through a strict structured decision (action + up to four queued actions, goals, emotion, combat stance, relationship interpretations, notes to self, reconsideration triggers).
-- Providers: Anthropic Claude (official SDK, prompt caching, schema-constrained output, effort, refusal fallback with served-model recording), OpenAI, Gemini, OpenRouter, local OpenAI-compatible servers. Per-group model selection, connectivity test, live provider health.
+- Providers: Anthropic Claude (official SDK, prompt caching, effort, refusal fallback with served-model recording), OpenAI, Gemini, OpenRouter, local OpenAI-compatible servers. Per-group model selection, connectivity test, live provider health.
 - Scheduler with priorities, concurrency, per-model rate limits, timeouts, exponential backoff, Retry-After, degraded/down detection and configurable pause / wait / labelled fallback. Budget with reservations and recorded costs from actual usage. Fair-time (lockstep) and real-time modes.
 - Traditional utility-AI baseline and deterministic mock provider, both labelled throughout.
 - Personalised context from the agent's own knowledge only: identity, condition, surroundings, known places with provenance, relationships, group, proposals, agreements, conversation, relevant memories, recent results.
