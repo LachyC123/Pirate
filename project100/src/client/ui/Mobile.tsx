@@ -51,6 +51,7 @@ export function MobileTopBar() {
             <button className={`btn ${view === 'setup' ? 'active' : ''}`} onClick={() => go('setup')}>＋ New experiment</button>
             {exp && <button className="btn" onClick={() => { void control('save'); setMenu(false); }}>💾 Save snapshot</button>}
             <button className={`btn ${director ? 'active' : ''}`} onClick={() => { store.set({ director: !director }); setMenu(false); }}>🎬 Auto-director {director ? 'on' : 'off'}</button>
+            {exp && stats && <button className="btn" onClick={() => { void control('time_mode', stats.timeMode === 'fair' ? 'realtime' : 'fair'); setMenu(false); }}>⏱ Time: {stats.timeMode === 'fair' ? 'Fair (waits for thinking) → switch to Real time' : 'Real time (smooth) → switch to Fair'}</button>}
             <button className="btn" onClick={() => { setSound(!sound); setSnd(!sound); }}>{sound ? '🔊 Sound on' : '🔈 Sound off'}</button>
             <div className="row" style={{ alignItems: 'center' }}><ViewMenuButton /><span className="dim">Text size, contrast, colours, motion</span></div>
           </div>

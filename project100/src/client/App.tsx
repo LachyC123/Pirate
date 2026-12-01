@@ -58,7 +58,8 @@ function TopBar() {
                 AI <b>{api.status}</b> · {api.inFlight} in flight · <b>${api.costUsd.toFixed(2)}</b> / ${api.budgetUsd.toFixed(0)}
               </span>
             )}
-            {stats.timeMode === 'fair' && stats.blockedOnCognition > 0 && <span className="chip think" title="Fair-time mode: the world clock waits while agents are thinking">⏳ waiting on <b>{stats.blockedOnCognition}</b> mind{stats.blockedOnCognition > 1 ? 's' : ''}</span>}
+            {stats.timeMode === 'fair' && stats.blockedOnCognition > 0 && <button className="chip think" title="Fair time: the world clock waits while agents are thinking, which can make the world stop and start. Click to switch to real time (the world never waits)." onClick={() => control('time_mode', 'realtime')}>⏳ waiting on <b>{stats.blockedOnCognition}</b> mind{stats.blockedOnCognition > 1 ? 's' : ''} · go real-time</button>}
+            {stats.timeMode === 'realtime' && <button className="chip" title="Real time: the world never waits for thinking agents. Click for fair time (the clock waits, so slow models are not disadvantaged)." onClick={() => control('time_mode', 'fair')}>⏱ real time</button>}
             {stats.interventions > 0 && <span className="chip warn" title="Observer interventions recorded in history">Interventions <b>{stats.interventions}</b></span>}
           </div>
           <div className="controls">

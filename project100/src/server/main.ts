@@ -231,8 +231,8 @@ api.post('/control', wrap((req) => {
     case 'end': exp.end(); break;
     case 'step': if (!exp.running) { exp.sim.step(); } break;
     case 'retry_providers': exp.cognition.resetProviders(); break;
-    case 'fallback': exp.config.onUnavailable = value ? 'fallback_traditional' : 'pause'; break;
-    case 'time_mode': exp.config.timeMode = value === 'fair' ? 'fair' : 'realtime'; break;
+    case 'fallback': exp.config.onUnavailable = value ? 'fallback_traditional' : 'pause'; exp.db.setMeta('config', exp.config); break;
+    case 'time_mode': exp.config.timeMode = value === 'fair' ? 'fair' : 'realtime'; exp.db.setMeta('config', exp.config); break;
     default: throw new Error('Unknown control action.');
   }
   return exp.stats();

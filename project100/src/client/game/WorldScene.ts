@@ -28,6 +28,8 @@ interface AgentSprite {
   label: Phaser.GameObjects.Text;
   status: Phaser.GameObjects.Text;
   x: number; y: number; tx: number; ty: number;
+  /** where the last glide started, and when */
+  fx: number; fy: number; t0: number;
   frame: AgentFrame;
   heldKey: string;
   markerKey: string;
@@ -40,7 +42,11 @@ export class WorldScene extends Phaser.Scene {
   private containerSprites = new Map<string, Phaser.GameObjects.Image>();
   private corpseSprites = new Map<string, Phaser.GameObjects.Image>();
   private agentSprites = new Map<string, AgentSprite>();
-  private animalSprites = new Map<string, { img: Phaser.GameObjects.Image; x: number; y: number }>();
+  private animalSprites = new Map<string, { img: Phaser.GameObjects.Image; x: number; y: number; fx: number; fy: number; tx: number; ty: number; t0: number }>();
+  private lastFrameAt = 0;
+  private lastFrameTick = -1;
+  private lastAnimalTick = -1;
+  private frameGap = 200;
   private bubbles = new Map<string, Phaser.GameObjects.Text>();
   private overlay!: Phaser.GameObjects.Graphics;
   private overlayTexts: Phaser.GameObjects.Text[] = [];
@@ -385,7 +391,17 @@ export class WorldScene extends Phaser.Scene {
     const frame = s.frame;
     if (!frame) return;
     const seen = new Set<string>();
-    const k = Math.min(1, dt / 1000 * 9);
+    void dt;
+    const now = performance.now();
+    // a new update from the server: glide from where each person is now to their new spot,
+    // at a steady pace that arrives just as the next update is due (no ease-in/ease-out lurching)
+    // only a snapshot from a newer world step means movement; heartbeats repeat the same step
+    const fresh = frame.tick !== this.lastFrameTick;
+    if (fresh) {
+      if (this.lastFrameAt && this.lastFrameTick >= 0) this.frameGap = Math.max(80, Math.min(700, this.frameGap * 0.6 + (frame.at - this.lastFrameAt) * 0.4));
+      this.lastFrameAt = frame.at;
+      this.lastFrameTick = frame.tick;
+    }
     for (const f of frame.agents) {
       seen.add(f.id);
       let a = this.agentSprites.get(f.id);
@@ -401,13 +417,14 @@ export class WorldScene extends Phaser.Scene {
         const label = this.add.text(0, 0, summary?.name ?? f.id, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '10px', color: '#ffffff', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
         const status = this.add.text(0, 0, '', { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: '#ffe08a', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
         const c = this.add.container(f.x * TILE, f.y * TILE, [marker, body, armor, helm, shield, held, label, status]);
-        a = { c, body, held, armor, helm, shield, shieldKey: '', armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
+        a = { c, body, held, armor, helm, shield, shieldKey: '', armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, fx: f.x * TILE, fy: f.y * TILE, t0: 0, frame: f, heldKey: '', markerKey: '' };
         this.agentSprites.set(f.id, a);
       }
       a.frame = f;
-      a.tx = f.x * TILE; a.ty = f.y * TILE;
-      if (Math.hypot(a.tx - a.x, a.ty - a.y) > TILE * 4) { a.x = a.tx; a.y = a.ty; }
-      a.x += (a.tx - a.x) * k; a.y += (a.ty - a.y) * k;
+      if (fresh || a.t0 === 0) { a.fx = a.x; a.fy = a.y; a.tx = f.x * TILE; a.ty = f.y * TILE; a.t0 = now; }
+      if (Math.hypot(a.tx - a.x, a.ty - a.y) > TILE * 4) { a.x = a.fx = a.tx; a.y = a.fy = a.ty; }
+      const p = Math.min(1, (now - a.t0) / (this.frameGap * 1.15)); // a touch longer than the gap: never arrive early and pause
+      a.x = a.fx + (a.tx - a.fx) * p; a.y = a.fy + (a.ty - a.fy) * p;
       const moving = Math.hypot(a.tx - a.x, a.ty - a.y) > 0.6;
       const anim = f.a === 'walk' || (moving && f.a !== 'sleep' && f.a !== 'attack' && f.a !== 'work' && f.a !== 'build') ? 'walk' : f.a;
       const t = this.animClock;
@@ -508,15 +525,19 @@ export class WorldScene extends Phaser.Scene {
     const s = store.get();
     if (!s.frame) return;
     const seen = new Set<string>();
-    const k = Math.min(1, dt / 1000 * 8);
+    const now = performance.now();
+    const fresh = s.frame.tick !== this.lastAnimalTick;
+    this.lastAnimalTick = s.frame.tick;
     for (const an of s.frame.animals) {
       seen.add(an.id);
       let r = this.animalSprites.get(an.id);
       const key = this.sheet(`animal_${an.k}`, () => art.drawAnimalSheet(an.k), ANIMAL_FRAME, ANIMAL_FRAME, ANIMAL_COLS, 4);
-      if (!r) { r = { img: this.add.image(an.x * TILE, an.y * TILE, key, '0_0').setOrigin(0.5, 0.85), x: an.x * TILE, y: an.y * TILE }; this.animalSprites.set(an.id, r); }
-      const tx = an.x * TILE, ty = an.y * TILE;
-      if (Math.hypot(tx - r.x, ty - r.y) > TILE * 4) { r.x = tx; r.y = ty; }
-      r.x += (tx - r.x) * k; r.y += (ty - r.y) * k;
+      if (!r) { r = { img: this.add.image(an.x * TILE, an.y * TILE, key, '0_0').setOrigin(0.5, 0.85), x: an.x * TILE, y: an.y * TILE, fx: an.x * TILE, fy: an.y * TILE, tx: an.x * TILE, ty: an.y * TILE, t0: now }; this.animalSprites.set(an.id, r); }
+      if (fresh) { r.fx = r.x; r.fy = r.y; r.tx = an.x * TILE; r.ty = an.y * TILE; r.t0 = now; }
+      const tx = r.tx, ty = r.ty;
+      if (Math.hypot(tx - r.x, ty - r.y) > TILE * 4) { r.x = r.fx = tx; r.y = r.fy = ty; }
+      const p = Math.min(1, (now - r.t0) / (this.frameGap * 1.15));
+      r.x = r.fx + (tx - r.fx) * p; r.y = r.fy + (ty - r.fy) * p;
       const moving = Math.hypot(tx - r.x, ty - r.y) > 0.5 || an.a === 'walk';
       const col = an.a === 'attack' ? 3 : moving ? 1 + (Math.floor(this.animClock / 150) % 2) : 0;
       r.img.setFrame(`${an.f}_${col}`).setPosition(r.x, r.y).setDepth(r.y);

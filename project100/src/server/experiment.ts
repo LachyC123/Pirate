@@ -25,6 +25,7 @@ export class Experiment {
   private acc = 0;
   private last = Date.now();
   private lastFrame = 0;
+  private lastFrameTick = -1;
   private lastStats = 0;
   private lastAgents = 0;
   private lastStructs = 0;
@@ -130,8 +131,12 @@ export class Experiment {
       this.blockedOnCognition = sim.agents.filter((a) => sim.blockedOnCognition(a)).length;
     }
     // network
-    if (now - this.lastFrame > 200) {
+    // send a snapshot right after the world advances (at most ~10 a second), so every snapshot
+    // shows real movement and arrives at a steady rhythm; otherwise a heartbeat each second
+    const advanced = sim.tick !== this.lastFrameTick;
+    if ((advanced && now - this.lastFrame >= 90) || now - this.lastFrame > 1000) {
       this.lastFrame = now;
+      this.lastFrameTick = sim.tick;
       this.broadcast({ t: 'frame', tick: sim.tick, agents: V.agentFrames(sim), animals: V.animalFrames(sim), zones: V.zoneViews(sim) });
       if (this.pendingEvents.length) { this.broadcast({ t: 'events', events: this.pendingEvents }); this.pendingEvents = []; }
       if (sim.dirty.nodes.size) { this.broadcast({ t: 'nodes', nodes: V.nodeViews(sim, sim.dirty.nodes) }); sim.dirty.nodes.clear(); }
