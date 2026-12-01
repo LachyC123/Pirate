@@ -18,9 +18,9 @@ export const ACTION_TYPES = [
   // organisations
   'create_group', 'join_group', 'invite_to_group', 'leave_group', 'group_propose', 'vote',
   // construction
-  'build', 'contribute', 'repair',
+  'build', 'contribute', 'repair', 'upgrade', 'lock',
   // conflict
-  'attack', 'attack_structure', 'surrender',
+  'attack', 'attack_structure', 'force_open', 'blast', 'surrender',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -78,7 +78,7 @@ export type Action = z.infer<typeof ActionSchema>;
 export const RECONSIDER_KEYS = [
   'task_completed', 'task_failed', 'conversation_completed', 'message_received', 'immediate_threat', 'attacked',
   'critical_hunger', 'critical_thirst', 'low_health', 'exhausted', 'new_agent_nearby', 'proposal_received',
-  'nightfall', 'morning', 'item_received', 'ally_in_danger', 'death_witnessed',
+  'nightfall', 'morning', 'item_received', 'ally_in_danger', 'death_witnessed', 'supply_drop', 'season_change',
 ] as const;
 
 export const DecisionSchema = z.object({

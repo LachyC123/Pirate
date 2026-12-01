@@ -64,6 +64,12 @@ export interface Structure {
   /** watchtower / guard. */
   occupant?: string | null;
   contributors: Record<string, number>;
+  /** 0 wood, 1 stone, 2 metal */
+  tier?: number;
+  locked?: boolean;
+  lockHp?: number;
+  lockMaxHp?: number;
+  thefts?: { tick: number; items: string; thief: string | null }[];
 }
 
 export interface Animal {
@@ -223,7 +229,7 @@ export interface Agent {
   groupId: string | null;
   conversationId: string | null;
 
-  stats: { foodEaten: number; gathered: Record<string, number>; given: number; received: number; damageDealt: number; kills: number; treated: number; built: number; conversations: number; stolen: number };
+  stats: { foodEaten: number; gathered: Record<string, number>; given: number; received: number; damageDealt: number; kills: number; treated: number; built: number; conversations: number; stolen: number; trades?: number; raids?: number; farmed?: number; searched?: number };
 }
 
 export interface Message { tick: number; speakerId: string; text: string; addressee: string | null; hearers: string[] }

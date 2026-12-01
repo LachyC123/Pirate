@@ -39,6 +39,7 @@ export interface State {
   view: View;
   overlays: Set<Overlay>;
   showThoughts: boolean;
+  director: boolean;
   focusTile: { x: number; y: number; at: number } | null;
   replay: { active: boolean; tick: number; playing: boolean; speed: number; min: number; max: number } | null;
 }
@@ -47,7 +48,7 @@ const state: State = {
   connected: false, experimentId: null, config: null, world: null, terrain: null, worldVersion: 0,
   nodes: new Map(), nodesVersion: 0, containers: [], structures: [], corpses: [], settlements: [], structVersion: 0,
   agents: [], agentMap: new Map(), groups: [], groupMap: new Map(), territory: null, stats: null, events: [], frame: null,
-  speech: [], fx: [], selected: null, follow: false, view: 'observe', overlays: new Set(['labels', 'settlements']), showThoughts: false, focusTile: null, replay: null,
+  speech: [], fx: [], selected: null, follow: false, view: 'observe', overlays: new Set(['labels', 'settlements']), showThoughts: false, director: false, focusTile: null, replay: null,
 };
 
 let version = 0;
@@ -59,6 +60,8 @@ function emit() {
   scheduled = true;
   requestAnimationFrame(() => { scheduled = false; for (const l of listeners) l(); });
 }
+
+if (typeof window !== 'undefined') (window as any).__p100store = { get: () => state, set: (p: Partial<State>) => store.set(p) };
 
 export const store = {
   get: () => state,

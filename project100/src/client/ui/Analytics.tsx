@@ -94,6 +94,8 @@ export function Analytics() {
     ['Alive & in a group', (x) => String(x.inGroups)],
     ['Kills · thefts', (x) => `${x.kills} · ${x.thefts}`],
     ['Mean wealth (alive)', (x) => x.meanWealth.toFixed(1)],
+    ['Play styles (observer labels)', (x) => Object.entries(x.playstyles ?? {}).sort((a: any, b: any) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')],
+    ['Raids', (x) => String(x.raids ?? 0)],
     ['API requests', (x) => String(x.requests)],
     ['Tokens in / out', (x) => `${x.inputTokens.toLocaleString()} / ${x.outputTokens.toLocaleString()}`],
     ['Recorded cost', (x) => `$${x.costUsd.toFixed(3)}`],
@@ -133,7 +135,7 @@ export function Analytics() {
       <div className="box" style={{ marginTop: 16 }}>
         <h2>Totals</h2>
         <div className="grid3">
-          {[['Conversations', c.conversations], ['Messages', c.messages], ['Trades', c.trades], ['Gifts', c.gifts], ['Agreements', c.agreements], ['Agreements kept', c.agreementsFulfilled], ['Betrayals / broken', c.betrayals], ['Mutual alliances', c.alliances], ['Groups founded', c.groupsFounded], ['Leadership changes', c.leadershipChanges], ['Votes cast', c.votes], ['Medical assists', c.medicalAssists], ['Attacks', c.attacks], ['Kills', c.kills], ['Thefts', c.thefts], ['Structures completed', c.structuresCompleted], ['Actions completed', c.completedActions], ['Actions failed', c.failedActions]].map(([k, v]) => (
+          {[['Raids', c.raids ?? 0], ['Explosions', c.explosions ?? 0], ['Supply drops', c.supplyDrops ?? 0], ['Conversations', c.conversations], ['Messages', c.messages], ['Trades', c.trades], ['Gifts', c.gifts], ['Agreements', c.agreements], ['Agreements kept', c.agreementsFulfilled], ['Betrayals / broken', c.betrayals], ['Mutual alliances', c.alliances], ['Groups founded', c.groupsFounded], ['Leadership changes', c.leadershipChanges], ['Votes cast', c.votes], ['Medical assists', c.medicalAssists], ['Attacks', c.attacks], ['Kills', c.kills], ['Thefts', c.thefts], ['Structures completed', c.structuresCompleted], ['Actions completed', c.completedActions], ['Actions failed', c.failedActions]].map(([k, v]) => (
             <div key={k as string} className="row" style={{ justifyContent: 'space-between', borderBottom: '1px solid var(--line)', padding: '5px 0' }}><span className="muted">{k}</span><b className="num">{v as number}</b></div>
           ))}
         </div>

@@ -113,9 +113,33 @@ export const ITEMS: Record<string, ItemDef> = Object.fromEntries([
   I({ id: 'riot_vest', name: 'Riot vest', category: 'armor', weight: 4, value: 30, armor: 0.35, desc: 'Reduces damage taken by 35%.' }),
   I({ id: 'old_coin', name: 'Old coin', category: 'valuable', weight: 0.01, value: 5, desc: 'Pre-collapse currency. Worth whatever people agree it is worth.' }),
   I({ id: 'jewelry', name: 'Jewellery', category: 'valuable', weight: 0.05, value: 15, desc: 'Gold and gems. No practical use.' }),
+  I({ id: 'lock', name: 'Lock', category: 'tool', weight: 0.5, value: 10, desc: 'Fit to your storage or house (action "lock"). Others must break it to get in.' }),
+  I({ id: 'satchel_charge', name: 'Satchel charge', category: 'weapon', weight: 2, value: 25, desc: 'Explosive (action "blast"). Wrecks walls, doors and storage; injures anyone close by.' }),
 ].map((d) => [d.id, d]));
 
 export const ITEM_IDS = Object.keys(ITEMS);
+
+/** Building tiers. Upgrading multiplies durability; locks get tougher with the tier. */
+export const TIERS = [
+  { id: 0, name: 'wood', hpMul: 1, lockHp: 60 },
+  { id: 1, name: 'stone', hpMul: 2.5, lockHp: 140 },
+  { id: 2, name: 'metal', hpMul: 5, lockHp: 300 },
+] as const;
+export const UPGRADABLE = new Set(['house', 'storehouse', 'storage_chest', 'wall', 'gate', 'watchtower', 'workshop', 'shelter', 'fence']);
+export const LOCKABLE = new Set(['house', 'storehouse', 'storage_chest', 'gate']);
+/** Materials to raise a structure to the given tier (scaled by footprint). */
+export function upgradeCost(w: number, h: number, toTier: number): Record<string, number> {
+  const area = w * h;
+  return toTier === 1 ? { stone: 3 * area + 3 } : { metal: Math.ceil(1.5 * area) + 1, stone: area };
+}
+
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+export const SEASONS: Season[] = ['spring', 'summer', 'autumn', 'winter'];
+export function seasonAt(tick: number, lengthDays: number): { season: Season; dayOfSeason: number; daysLeft: number; index: number } {
+  const day = Math.floor((tick + START_MINUTE) / MINUTES_PER_DAY);
+  const idx = Math.floor(day / lengthDays);
+  return { season: SEASONS[idx % 4], dayOfSeason: (day % lengthDays) + 1, daysLeft: lengthDays - (day % lengthDays), index: idx };
+}
 
 export interface Recipe {
   output: string;
@@ -148,6 +172,8 @@ export const RECIPES: Record<string, Recipe> = {
   sword: { output: 'sword', qty: 1, inputs: { metal: 4, wood: 1, leather: 1 }, station: 'workshop', minutes: 120, skill: 'crafting' },
   metal: { output: 'metal', qty: 1, inputs: { scrap: 2 }, station: 'workshop', minutes: 20, skill: 'crafting' },
   cloth: { output: 'cloth', qty: 1, inputs: { leather: 1 }, station: 'workshop', minutes: 20, skill: 'crafting' },
+  lock: { output: 'lock', qty: 1, inputs: { metal: 2 }, station: 'workshop', minutes: 25, skill: 'crafting' },
+  satchel_charge: { output: 'satchel_charge', qty: 1, inputs: { scrap: 4, cloth: 2, metal: 1 }, station: 'workshop', minutes: 45, skill: 'crafting' },
 };
 
 // ---------------------------------------------------------------- structures

@@ -1,13 +1,15 @@
 import { Rng } from '../../shared/rng';
 import { MAP_SIZES, type ExperimentConfig } from '../../shared/config';
-import { ITEMS, STRUCTURES, NODES, MINUTES_PER_DAY, T, darkness, timeOfDay, itemWeight, CARRY_CAPACITY, type Skill } from '../../shared/catalog';
+import { ITEMS, STRUCTURES, NODES, MINUTES_PER_DAY, T, darkness, timeOfDay, itemWeight, CARRY_CAPACITY, seasonAt, type Skill, type Season } from '../../shared/catalog';
+import { lootFor } from './loot';
+import { damageAgent } from './combat';
 import { QUICK_ACTIONS, type Decision } from '../../shared/decision';
 import { generateWorld } from './worldgen';
 import { World } from './world';
 import { createAgents, emptyRelationship } from './agents';
 import { MemoryBank, type MemoryKind } from '../memory/memory';
 import type { Agent, Agreement, Conversation, Group, Proposal, Relationship, Settlement, Task, WorldEvent, Action } from './types';
-import { beginAction, stepTask, cancelTask } from './actions';
+import { beginAction, stepTask, cancelTask, destroyStructure } from './actions';
 import { updateAnimals } from './wildlife';
 import { socialUpkeep } from './social';
 import { groupUpkeep } from './groups';
@@ -16,7 +18,7 @@ import { computeTerritory, detectSettlements } from './territory';
 export interface SimListeners {
   event?: (e: WorldEvent) => void;
   speech?: (agentId: string, text: string, kind: 'say' | 'think') => void;
-  fx?: (kind: 'arrow' | 'bullet' | 'hit' | 'death', x: number, y: number, x2?: number, y2?: number) => void;
+  fx?: (kind: 'arrow' | 'bullet' | 'hit' | 'death' | 'explosion', x: number, y: number, x2?: number, y2?: number) => void;
   message?: (conversationId: string, m: { tick: number; speakerId: string; text: string; addressee: string | null; hearers: string[] }) => void;
 }
 
@@ -26,6 +28,7 @@ export interface Counters {
   medicalAssists: number; structuresCompleted: number; proposalsAccepted: number; proposalsRejected: number; votes: number;
   produced: Record<string, number>; consumed: Record<string, number>; deathsByCause: Record<string, number>;
   failedActions: number; completedActions: number; interventions: number;
+  raids: number; explosions: number; supplyDrops: number;
 }
 
 export function newCounters(): Counters {
@@ -33,6 +36,7 @@ export function newCounters(): Counters {
     conversations: 0, messages: 0, trades: 0, gifts: 0, itemsGiven: 0, attacks: 0, kills: 0, thefts: 0, agreements: 0, agreementsFulfilled: 0,
     betrayals: 0, alliances: 0, groupsFounded: 0, leadershipChanges: 0, medicalAssists: 0, structuresCompleted: 0, proposalsAccepted: 0,
     proposalsRejected: 0, votes: 0, produced: {}, consumed: {}, deathsByCause: {}, failedActions: 0, completedActions: 0, interventions: 0,
+    raids: 0, explosions: 0, supplyDrops: 0,
   };
 }
 
@@ -68,6 +72,10 @@ export class Simulation {
   difficultyScale = 1;
   interventions: { tick: number; type: string; detail: string }[] = [];
   recentEvents: WorldEvent[] = [];
+  explosions: { x: number; y: number; at: number; target: string | null; by: string | null }[] = [];
+  nextDropTick = -1;
+  dropCount = 0;
+  lastSeasonIndex = -1;
 
   constructor(config: ExperimentConfig, restore?: SimulationSave) {
     this.config = config;
@@ -357,6 +365,9 @@ export class Simulation {
     socialUpkeep(this);
     if (this.tick % 5 === 0) groupUpkeep(this);
     this.structureUpkeep();
+    this.updateExplosions();
+    if (this.config.supplyDrops !== 'off') this.updateSupplyDrops();
+    if (this.config.seasons && this.tick % 60 === 0) this.updateSeason();
     if (this.tick % 60 === 0) {
       this.regenerate();
       detectSettlements(this);
@@ -398,12 +409,89 @@ export class Simulation {
     }
   }
 
+  // ======================================================== seasons, supply drops, explosions
+  season(): Season | null { return this.config.seasons ? seasonAt(this.tick, this.config.seasonLengthDays).season : null; }
+
+  private updateSeason() {
+    const s = seasonAt(this.tick, this.config.seasonLengthDays);
+    if (s.index === this.lastSeasonIndex) return;
+    this.lastSeasonIndex = s.index;
+    const desc: Record<Season, string> = {
+      spring: 'Spring has come: the thaw begins and plants grow quickly again.',
+      summer: 'Summer has arrived: long hot days make people thirstier; nights are mild.',
+      autumn: 'Autumn has come: plants grow slowly now and nights are turning cold. Winter follows.',
+      winter: 'Winter has arrived: freezing nights, bitter cold in bad weather even by day, and wild plants and crops all but stop growing until spring.',
+    };
+    const len = this.config.seasonLengthDays;
+    this.emit({ type: 'season', text: `${desc[s.season]} It lasts ${len} day${len === 1 ? '' : 's'}.`, importance: 6, actors: [], radius: -1, data: { season: s.season } });
+    for (const a of this.agents) if (a.alive) { this.feedback(a, desc[s.season], 'event'); this.remember(a, 'semantic', desc[s.season], 6, 'witnessed'); this.trigger(a, 'season_change'); }
+  }
+
+  private updateSupplyDrops() {
+    const [lo, hi] = this.config.supplyDrops === 'frequent' ? [0.5, 1.2] : [1.5, 3];
+    if (this.nextDropTick < 0) this.nextDropTick = this.tick + Math.round(MINUTES_PER_DAY * this.rng.range(lo * 0.5, lo));
+    if (this.tick < this.nextDropTick) return;
+    this.nextDropTick = this.tick + Math.round(MINUTES_PER_DAY * this.rng.range(lo, hi));
+    const w = this.world;
+    for (let tries = 0; tries < 300; tries++) {
+      const x = this.rng.int(6, w.w - 7), y = this.rng.int(6, w.h - 7);
+      if (!w.mainland[w.idx(x, y)] || !w.passable(x, y) || w.terrainAt(x, y) === T.FLOOR || w.structureAt(x, y)) continue;
+      const id = `drop_${++this.dropCount}`;
+      const inv = lootFor('supply_drop', this.rng, 1);
+      w.containers.push({ id, kind: 'supply drop', x, y, ruinId: 'drop', inventory: inv, searchedBy: [] });
+      this.dirty.containers = true;
+      this.counters.supplyDrops++;
+      this.emit({ type: 'supply_drop', text: `A supply crate fell from the sky at (${x},${y}), trailing red smoke.`, importance: 6, actors: [], x, y, radius: -1, data: { container: id, contents: inv } });
+      // the plane and smoke are seen from far away
+      for (const a of this.agents) {
+        if (!a.alive || a.sleeping) continue;
+        const d = Math.hypot(a.x - x, a.y - y);
+        if (d > 55) continue;
+        const ang = Math.atan2(y - a.y, x - a.x);
+        const dir = ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast'][(Math.round(ang / (Math.PI / 4)) + 8) % 8];
+        a.knownPlaces[id] = { id, name: 'Supply drop (red smoke)', kind: 'supply_drop', x, y, source: 'seen', tick: this.tick, note: 'A crate dropped from a plane. Whatever is inside is unknown.' };
+        a.knownPlaces['cont:' + id] = { id, name: 'supply drop crate', kind: 'container', x, y, source: 'seen', tick: this.tick };
+        this.feedback(a, `A plane roars overhead and drops a supply crate trailing red smoke, about ${Math.round(d)} tiles ${dir} of you near (${x},${y}) [${id}]. Others may have seen it too.`, 'event');
+        this.remember(a, 'episodic', `I saw a supply crate dropped from a plane near (${x},${y}).`, 5, 'witnessed');
+        this.trigger(a, 'supply_drop');
+      }
+      return;
+    }
+  }
+
+  private updateExplosions() {
+    if (!this.explosions.length) return;
+    const due = this.explosions.filter((e) => e.at <= this.tick);
+    if (!due.length) return;
+    this.explosions = this.explosions.filter((e) => e.at > this.tick);
+    for (const e of due) {
+      const by = e.by ? this.agentById.get(e.by) ?? null : null;
+      this.counters.explosions++;
+      this.listeners.fx?.('explosion', e.x, e.y);
+      this.emit({ type: 'explosion', text: `An explosion went off at (${Math.round(e.x)},${Math.round(e.y)})${by ? `, set by ${by.name}` : ''}.`, importance: 6, actors: by ? [by.id] : [], x: e.x, y: e.y, radius: 30, wtext: 'A loud explosion went off nearby.', witnessTrigger: 'immediate_threat' });
+      for (const s of [...this.world.structures.values()]) {
+        const d = this.distToStructure(e.x, e.y, s);
+        if (d > 2) continue;
+        s.hp -= s.id === e.target ? 260 : 110 * (1 - d / 2.5);
+        this.dirty.structures = true;
+        if (s.hp <= 0) destroyStructure(this, s, by, 'blew up');
+      }
+      for (const id of this.world.agentsNear(e.x, e.y, 3)) {
+        const a = this.agentById.get(id)!;
+        const d = Math.hypot(a.x - e.x, a.y - e.y);
+        if (!a.alive || d > 3) continue;
+        damageAgent(this, a, 45 * (1 - d / 3.5) * this.config.combatLethality, by && by.id !== a.id ? by : null, 'satchel_charge', 'explosion');
+      }
+    }
+  }
+
   // ======================================================== survival
   private survival(a: Agent, isNight: boolean) {
     const ds = this.difficultyScale;
     const sleeping = a.sleeping;
-    a.satiety = Math.max(0, a.satiety - 0.0231 * ds * (sleeping ? 0.6 : 1) * (a.anim === 'work' || a.anim === 'attack' ? 1.4 : 1));
-    a.hydration = Math.max(0, a.hydration - 0.0463 * ds * (sleeping ? 0.6 : 1) * (this.weather.kind === 'clear' && !isNight ? 1.15 : 1));
+    const season = this.season();
+    a.satiety = Math.max(0, a.satiety - 0.0231 * ds * (sleeping ? 0.6 : 1) * (a.anim === 'work' || a.anim === 'attack' ? 1.4 : 1) * (season === 'winter' ? 1.2 : 1));
+    a.hydration = Math.max(0, a.hydration - 0.0463 * ds * (sleeping ? 0.6 : 1) * (this.weather.kind === 'clear' && !isNight ? 1.15 : 1) * (season === 'summer' ? 1.2 : 1));
     if (sleeping) {
       const st = a.sleepingIn ? this.world.structures.get(a.sleepingIn) : undefined;
       const shelter = st ? (STRUCTURES[st.type].shelter ?? 1) : 1;
@@ -414,10 +502,12 @@ export class Simulation {
     }
     // exposure
     const exposed = !this.isSheltered(a);
-    const coldNight = isNight || this.weather.kind === 'storm';
+    const badWeather = this.weather.kind === 'rain' || this.weather.kind === 'storm' || this.weather.kind === 'fog';
+    const coldNight = isNight || this.weather.kind === 'storm' || (season === 'winter' && badWeather);
     if (coldNight && exposed) {
       const wet = this.weather.kind === 'rain' ? 1.6 : this.weather.kind === 'storm' ? 2.4 : 1;
-      a.cold = Math.min(100, a.cold + 0.09 * ds * wet * (a.inventory.cloth ? 0.85 : 1));
+      const seasonal = season === 'winter' ? (isNight ? 1.6 : 0.6) : season === 'autumn' && isNight ? 1.25 : season === 'summer' ? 0.6 : 1;
+      a.cold = Math.min(100, a.cold + 0.09 * ds * wet * seasonal * (a.inventory.cloth ? 0.85 : 1) * (a.equipped.armor ? 0.85 : 1));
     } else {
       a.cold = Math.max(0, a.cold - (exposed ? 0.12 : 0.35));
     }
@@ -736,6 +826,7 @@ export class Simulation {
       if (!s.complete) continue;
       if (s.type === 'campfire' && s.litUntil && s.litUntil === this.tick) this.dirty.structures = true;
       if (s.type === 'campfire' && this.weather.kind === 'storm' && s.litUntil && s.litUntil > this.tick) s.litUntil -= 1;
+      if (s.type === 'farm_plot' && s.cropReadyTick && s.cropReadyTick > this.tick && this.season() === 'winter') { s.cropReadyTick++; if (s.plantedTick) s.plantedTick++; continue; }
       if (s.type === 'farm_plot' && s.cropReadyTick && this.tick === s.cropReadyTick) {
         this.dirty.structures = true;
         if (s.ownerId) { const o = this.agentById.get(s.ownerId); if (o) this.feedback(o, `Crops at your farm plot (${s.x},${s.y}) are ready to harvest.`, 'event'); }
@@ -753,10 +844,13 @@ export class Simulation {
 
   private regenerate() {
     const perHour = this.config.regeneration / 24;
+    const season = this.season();
+    const plantMul = season === 'spring' ? 1.3 : season === 'autumn' ? 0.7 : season === 'winter' ? 0.1 : 1;
     for (const nd of this.world.nodes) {
       if (nd.regen <= 0 || nd.max <= 0 || nd.amount >= nd.max) continue;
       const before = nd.amount;
-      const gain = nd.regen * perHour * (this.config.difficulty === 'harsh' ? 0.8 : 1);
+      const isPlant = nd.kind === 'berry_bush' || nd.kind === 'herb' || nd.kind === 'wild_wheat';
+      const gain = nd.regen * perHour * (this.config.difficulty === 'harsh' ? 0.8 : 1) * (isPlant ? plantMul : season === 'winter' ? 0.3 : 1);
       const next = Math.min(nd.max, nd.amount + gain);
       if (Math.floor(next) !== Math.floor(before)) this.dirty.nodes.add(nd.id);
       this.world.setNodeAmount(nd, next);
@@ -788,6 +882,8 @@ export class Simulation {
       tick: this.tick, nextEventId: this.nextEventId, nextId: this.nextId, rng: this.rng.state(),
       weather: this.weather, zone: this.zone, counters: this.counters, ended: this.ended, fishStock: this.fishStock, diseaseUntil: this.diseaseUntil,
       interventions: this.interventions,
+      explosions: this.explosions, nextDropTick: this.nextDropTick, dropCount: this.dropCount, lastSeasonIndex: this.lastSeasonIndex,
+      drops: this.world.containers.filter((c) => c.ruinId === 'drop'),
       agents: this.agents.map((a) => ({ ...a, explored: Buffer.from(a.explored).toString('base64') as any, pending: false })),
       groups: [...this.groups.values()], proposals: [...this.proposals.values()], conversations: [...this.conversations.values()].filter((c) => c.active || this.tick - c.lastTick < 1440),
       agreements: [...this.agreements.values()], settlements: [...this.settlements.values()],
@@ -802,6 +898,8 @@ export class Simulation {
     this.tick = s.tick; this.nextEventId = s.nextEventId; this.nextId = s.nextId; this.rng = new Rng(s.rng);
     this.weather = s.weather; this.zone = s.zone; this.counters = { ...newCounters(), ...s.counters }; this.ended = s.ended;
     this.fishStock = s.fishStock; this.diseaseUntil = s.diseaseUntil ?? 0; this.interventions = s.interventions ?? [];
+    this.explosions = s.explosions ?? []; this.nextDropTick = s.nextDropTick ?? -1; this.dropCount = s.dropCount ?? 0; this.lastSeasonIndex = s.lastSeasonIndex ?? 0;
+    for (const c of s.drops ?? []) if (!this.world.containers.some((x) => x.id === c.id)) this.world.containers.push(c);
     this.agents = s.agents.map((a: any) => ({ ...a, explored: new Uint8Array(Buffer.from(a.explored, 'base64')), pending: false }));
     for (const a of this.agents) { this.agentById.set(a.id, a); if (a.alive) this.world.updateAgentCell(a.id, a.x, a.y); }
     for (const g of s.groups) this.groups.set(g.id, g);
@@ -826,6 +924,7 @@ export interface SimulationSave {
   tick: number; nextEventId: number; nextId: number; rng: number[];
   weather: Simulation['weather']; zone: Simulation['zone']; counters: Counters; ended: string | null; fishStock: number[]; diseaseUntil: number;
   interventions: Simulation['interventions'];
+  explosions?: Simulation['explosions']; nextDropTick?: number; dropCount?: number; lastSeasonIndex?: number; drops?: any[];
   agents: any[]; groups: Group[]; proposals: Proposal[]; conversations: Conversation[]; agreements: Agreement[]; settlements: Settlement[];
   nodes: [number, number, number][];
   containers: { id: string; inventory: Record<string, number>; searchedBy: string[] }[];

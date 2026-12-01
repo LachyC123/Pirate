@@ -13,6 +13,7 @@ import { WorldPanel } from './ui/WorldPanel';
 import { OverlayPanel, Minimap, ReplayBar } from './ui/WorldWidgets';
 import { setSound, soundOn } from './audio';
 import { useIsMobile } from './ui/useMobile';
+import { KillFeed, useDirector } from './ui/Broadcast';
 import { MobileObserve, MobileTopBar } from './ui/Mobile';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
@@ -55,6 +56,7 @@ function TopBar() {
             <div className="seg" title="Simulation speed">
               {SPEEDS.map((sp) => <button key={sp} className={stats.speed === sp ? 'on' : ''} onClick={() => control('speed', sp)}>{sp < 1 ? `${sp}` : sp}×</button>)}
             </div>
+            <DirectorButton />
             <button className={`btn ${sound ? 'active' : ''}`} title="Synthesised ambience and event cues" onClick={() => { setSound(!sound); setSoundState(!sound); }}>{sound ? '🔊' : '🔈'}</button>
             <button className="btn" title="Save a named snapshot" onClick={async () => { const r = await control('save'); say(`Saved snapshot #${(r as any).snapshotId}`); }}>💾</button>
           </div>
@@ -74,6 +76,11 @@ function TopBar() {
   );
 }
 
+function DirectorButton() {
+  const on = useStore((s) => s.director);
+  return <button className={`btn ${on ? 'active' : ''}`} title="Auto-director: the camera cuts to the most interesting action" onClick={() => store.set({ director: !on })}>🎬{on ? ' Director' : ''}</button>;
+}
+
 function Observe() {
   const selected = useStore((s) => s.selected);
   const stats = useStore((s) => s.stats);
@@ -89,6 +96,7 @@ function Observe() {
           {stats?.pausedReason && <div className="banner">{stats.pausedReason}{stats.pausedReason.includes('Paused automatically') && <> &nbsp;<button className="btn sm" onClick={() => control('retry_providers')}>Retry provider</button> <button className="btn sm" onClick={() => control('fallback', true)}>Enable traditional-AI fallback</button></>}</div>}
           {!stats?.pausedReason && stats && !stats.running && !stats.ended && !replay?.active && <div className="banner info">Paused — press ▶ Resume to let the world run.</div>}
           <div className="floating world-hint">Drag to pan · scroll to zoom · click a survivor · double-click to follow · <span className="kbd">F</span> follow · <span className="kbd">Esc</span> deselect</div>
+          <KillFeed />
           <OverlayPanel />
           <Minimap />
           <ReplayBar />
@@ -104,6 +112,7 @@ export function App() {
   const view = useStore((s) => s.view);
   const exp = useStore((s) => s.experimentId);
   const mobile = useIsMobile();
+  useDirector();
   return (
     <div className={`app ${mobile ? 'mobile' : ''}`}>
       {mobile ? <MobileTopBar /> : <TopBar />}

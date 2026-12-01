@@ -5,6 +5,7 @@ import { portraitUrl, itemIconUrl } from './portrait';
 import { controllerBadge } from './AgentList';
 import { fmtTick } from './EventFeed';
 import { sceneRef } from '../game/WorldScene';
+import { playstyleBadge } from './Broadcast';
 
 type Tab = 'overview' | 'relationships' | 'memory' | 'conversations' | 'timeline' | 'decisions';
 
@@ -63,6 +64,7 @@ export function Inspector({ id }: { id: string }) {
                 <span className={`badge ${d.status === 'thinking' ? 'think' : ''}`}>{d.status === 'thinking' ? 'awaiting decision…' : d.status}</span>
                 <span className="badge">feels {d.emotion}</span>
                 <span className="badge">if attacked: {d.combatStance}</span>
+                {playstyleBadge(d.playstyle?.label)}
               </div>
               <div className="kv">
                 <dt>Doing</dt><dd>{d.action}{d.queue.length ? <span className="dim"> → then {d.queue.join(', ')}</span> : ''}</dd>

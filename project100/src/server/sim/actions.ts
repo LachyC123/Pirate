@@ -4,7 +4,7 @@
  * Every precondition is checked against authoritative world state; nothing the model says
  * is taken on trust.
  */
-import { ITEMS, RECIPES, STRUCTURES, NODES, GATHERABLE, MINUTES_PER_DAY, itemWeight, CARRY_CAPACITY, ANIMALS, type Skill } from '../../shared/catalog';
+import { ITEMS, RECIPES, STRUCTURES, NODES, GATHERABLE, MINUTES_PER_DAY, itemWeight, CARRY_CAPACITY, ANIMALS, TIERS, UPGRADABLE, LOCKABLE, upgradeCost, type Skill } from '../../shared/catalog';
 import { DIRECTIONS } from '../../shared/decision';
 import type { Simulation } from './simulation';
 import type { Action, Agent, Task, Structure, ResourceNode } from './types';
@@ -371,6 +371,29 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
       if (act.type === 'contribute' && s.complete) return { ok: false, error: 'That structure is already complete.' };
       if (act.type === 'repair' && (!s.complete || s.hp >= s.maxHp)) return { ok: false, error: 'Nothing to repair.' };
       return t({ structure: s.id, progress: 0 });
+    }
+    case 'lock': case 'upgrade': case 'force_open': case 'blast': {
+      const s = knownStructure(sim, a, act.target);
+      if (!s) return { ok: false, error: `Unknown structure ${act.target}.` };
+      if (!s.complete) return { ok: false, error: 'That structure is not finished.' };
+      const mine = s.ownerId === a.id || (!!s.groupId && s.groupId === a.groupId);
+      if (act.type === 'lock') {
+        if (!LOCKABLE.has(s.type)) return { ok: false, error: 'Only houses, storehouses, storage chests and gates can take a lock.' };
+        if (s.locked) return { ok: false, error: 'It is already locked.' };
+        if (!mine) return { ok: false, error: 'You can only fit a lock to something you or your group own.' };
+        if (!a.inventory.lock) return { ok: false, error: 'You need a lock (craft one at a workshop from 2 metal).' };
+      }
+      if (act.type === 'upgrade') {
+        if (!UPGRADABLE.has(s.type)) return { ok: false, error: `A ${STRUCTURES[s.type].name.toLowerCase()} cannot be upgraded.` };
+        const tier = s.tier ?? 0;
+        if (tier >= 2) return { ok: false, error: 'It is already metal, the strongest tier.' };
+        const cost = upgradeCost(s.w, s.h, tier + 1);
+        const missing = Object.entries(cost).filter(([k, v]) => (a.inventory[k] ?? 0) < v);
+        if (missing.length) return { ok: false, error: `Upgrading to ${TIERS[tier + 1].name} needs ${Object.entries(cost).map(([k, v]) => `${v} ${k}`).join(', ')}; you are short of ${missing.map(([k, v]) => `${v - (a.inventory[k] ?? 0)} ${k}`).join(', ')}.` };
+      }
+      if (act.type === 'force_open' && !s.locked) return { ok: false, error: 'It is not locked.' };
+      if (act.type === 'blast' && !a.inventory.satchel_charge) return { ok: false, error: 'You have no satchel charge (craft one at a workshop: 4 scrap, 2 cloth, 1 metal).' };
+      return t({ structure: s.id, progress: 0, cooldown: 0 });
     }
     case 'build': {
       const type = (act.structure ?? '').toLowerCase();
@@ -813,6 +836,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
       const left = Object.keys(c.inventory).length;
       a.knownPlaces['cont:' + c.id] = { id: c.id, name: `${c.kind}${left ? '' : ' (empty)'}`, kind: 'container', x: c.x, y: c.y, source: 'seen', tick: sim.tick };
       if (got.length) {
+        a.stats.searched = (a.stats.searched ?? 0) + 1;
         sim.remember(a, 'episodic', `I searched a ${c.kind} at (${c.x},${c.y}) and found: ${got.join(', ')}.`, 5, 'self');
         sim.emit({ type: 'scavenge', text: `${a.name} scavenged ${got.join(', ')} from a ${c.kind}.`, importance: 2, actors: [a.id], x: c.x, y: c.y, radius: 5, wtext: `{0} searched a ${c.kind}.` });
       }
@@ -871,6 +895,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
       return done(sim, a, `Equipped ${def.name.toLowerCase()}.`);
     }
     case 'store': case 'take': return stepStorage(sim, a, t);
+    case 'lock': case 'upgrade': case 'force_open': case 'blast': return stepRaidAndFortify(sim, a, t);
     case 'steal': {
       if (d.structure) return stepStorage(sim, a, t);
       const tgt = sim.agentById.get(act.target!)!;
@@ -1029,11 +1054,11 @@ function stepStorage(sim: Simulation, a: Agent, t: Task): Step {
   if (r === 'moving') { if (sim.tick - t.startedTick > 500) return fail(sim, a, t, 'Took too long to reach the storage.'); return 'running'; }
   const isOwner = s.ownerId === a.id || (!!s.groupId && s.groupId === a.groupId);
   // owner notices thefts since last visit
-  if (isOwner && (s as any).thefts?.length) {
-    const lines = (s as any).thefts as { tick: number; items: string; thief: string | null }[];
+  if (isOwner && s.thefts?.length) {
+    const lines = s.thefts;
     sim.feedback(a, `Items are missing from ${STRUCTURES[s.type].name} ${s.id}: ${lines.map((l) => l.items).join('; ')}.`, 'event');
     sim.remember(a, 'episodic', `I discovered items missing from storage ${s.id}: ${lines.map((l) => l.items).join('; ')}. I do not know who took them.`, 7, 'witnessed');
-    (s as any).thefts = [];
+    s.thefts = [];
   }
   const cap = STRUCTURES[s.type].storage ?? 0;
   if (t.type === 'store') {
@@ -1053,6 +1078,7 @@ function stepStorage(sim: Simulation, a: Agent, t: Task): Step {
     return done(sim, a, `Stored ${moved.join(', ')}. Storage now holds: ${describeInv(s.inventory)}.`);
   }
   // take / steal
+  if (!isOwner && s.locked) return fail(sim, a, t, `The ${STRUCTURES[s.type].name.toLowerCase()} is locked. Getting in means breaking the lock ("force_open"), blowing it open ("blast") or destroying it.`);
   const theft = t.type === 'steal' || !isOwner;
   const items = act.items ?? (act.item ? [{ item: act.item, quantity: act.quantity ?? 1 }] : Object.entries(s.inventory).slice(0, 3).map(([item, q]) => ({ item, quantity: q })));
   const moved: string[] = [];
@@ -1069,7 +1095,7 @@ function stepStorage(sim: Simulation, a: Agent, t: Task): Step {
     const ownerName = s.groupId ? sim.groups.get(s.groupId)?.name ?? 'a group' : s.ownerId ? sim.agentById.get(s.ownerId)?.name ?? 'someone' : 'nobody';
     const ev = sim.emit({ type: 'theft', text: `${a.name} took ${moved.join(', ')} from storage belonging to ${ownerName} without permission.`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 7, wtext: `{0} took supplies from a ${STRUCTURES[s.type].name.toLowerCase()} that is not theirs.`, witnessImportance: 6, data: { structure: s.id } });
     void ev;
-    (s as any).thefts = [...((s as any).thefts ?? []), { tick: sim.tick, items: moved.join(', '), thief: null }];
+    s.thefts = [...(s.thefts ?? []), { tick: sim.tick, items: moved.join(', '), thief: null }];
     for (const id of sim.world.agentsNear(s.x, s.y, 7)) {
       const w = sim.agentById.get(id)!;
       if (w.id !== a.id && w.alive && !w.sleeping) sim.adjustRel(w, a.id, { trust: -15, suspicion: 20 }, 'saw them take from storage that was not theirs');
@@ -1112,6 +1138,7 @@ function stepConstruction(sim: Simulation, a: Agent, t: Task): Step {
       const growth = MINUTES_PER_DAY * 2 / Math.max(0.3, sim.config.regeneration) * (1 - a.skills.farming / 300);
       s.cropReadyTick = sim.tick + Math.round(growth);
       (s as any).farmer = a.id;
+      a.stats.farmed = (a.stats.farmed ?? 0) + 1;
       sim.skillUp(a, 'farming', 1);
       sim.dirty.structures = true;
       return done(sim, a, `Planted seeds in ${s.id}. Crops will be ready around Day ${Math.floor((s.cropReadyTick + 360) / MINUTES_PER_DAY) + 1}.`);
@@ -1127,6 +1154,7 @@ function stepConstruction(sim: Simulation, a: Agent, t: Task): Step {
       sim.addItem(a.inventory, 'seeds', 3);
       s.plantedTick = null; s.cropReadyTick = null;
       sim.skillUp(a, 'farming', 1.5);
+      a.stats.farmed = (a.stats.farmed ?? 0) + 2;
       sim.dirty.structures = true;
       const owner = s.groupId ? sim.groups.get(s.groupId)?.name : s.ownerId && s.ownerId !== a.id ? sim.agentById.get(s.ownerId)?.name : null;
       sim.emit({ type: 'harvest', text: `${a.name} harvested ${q} vegetables${owner ? ` from a farm owned by ${owner}` : ''}.`, importance: 3, actors: [a.id], x: s.x, y: s.y, radius: 6, wtext: '{0} harvested crops from a farm plot.', data: { structure: s.id } });
@@ -1155,11 +1183,7 @@ function stepConstruction(sim: Simulation, a: Agent, t: Task): Step {
         sim.emit({ type: 'sabotage', text: `${a.name} began destroying a ${def.name.toLowerCase()} belonging to ${owner}.`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 10, wtext: `{0} is smashing a ${def.name.toLowerCase()}.`, witnessTrigger: 'immediate_threat' });
       }
       if (damageStructure(sim, a, s)) {
-        const spill = { ...s.inventory };
-        sim.world.removeStructure(s.id);
-        if (Object.keys(spill).length) { const gid = sim.newId('ground'); sim.world.ground.set(gid, { id: gid, x: s.x + 0.5, y: s.y + 0.5, inventory: spill, droppedTick: sim.tick, droppedBy: null }); }
-        sim.emit({ type: 'structure_destroyed', text: `${a.name} destroyed a ${def.name.toLowerCase()} at (${s.x},${s.y}).`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 10, wtext: `{0} destroyed a ${def.name.toLowerCase()}.` });
-        sim.dirty.structures = true;
+        destroyStructure(sim, s, a);
         return done(sim, a, `Destroyed ${def.name.toLowerCase()} ${s.id}.`);
       }
       if (sim.tick - t.startedTick > 300) return done(sim, a, `Stopped attacking ${s.id} (hp ${Math.round(s.hp)}/${s.maxHp}).`);
@@ -1372,4 +1396,105 @@ export function cancelTask(sim: Simulation, a: Agent, t: Task) {
   if (t.type === 'attack') a.combatTarget = null;
   a.path = null;
   if (!a.sleeping) a.anim = 'idle';
+}
+
+/** Removes a structure; its contents spill onto the ground. Counts as a raid if it belonged to someone else. */
+export function destroyStructure(sim: Simulation, s: Structure, by: Agent | null, how = 'destroyed') {
+  const def = STRUCTURES[s.type];
+  const spill = { ...s.inventory };
+  sim.world.removeStructure(s.id);
+  if (Object.keys(spill).length) { const gid = sim.newId('ground'); sim.world.ground.set(gid, { id: gid, x: s.x + 0.5, y: s.y + 0.5, inventory: spill, droppedTick: sim.tick, droppedBy: null }); }
+  const owner = s.groupId ? sim.groups.get(s.groupId)?.name : s.ownerId ? sim.agentById.get(s.ownerId)?.name : null;
+  const others = by && s.ownerId !== by.id && !(s.groupId && s.groupId === by.groupId);
+  if (by && others) { by.stats.raids = (by.stats.raids ?? 0) + 1; sim.counters.raids++; }
+  sim.emit({
+    type: 'structure_destroyed', text: `${by ? by.name : 'Something'} ${how} a ${def.name.toLowerCase()}${owner ? ` belonging to ${owner}` : ''} at (${s.x},${s.y})${Object.keys(spill).length ? '; its contents spilled out' : ''}.`,
+    importance: others ? 7 : 5, actors: by ? [by.id] : [], x: s.x, y: s.y, radius: 12, wtext: `{0} ${how} a ${def.name.toLowerCase()}.`, data: { structure: s.id, type: s.type, owner: s.ownerId, group: s.groupId },
+  });
+  sim.dirty.structures = true;
+}
+
+/** Locks, upgrades and raids (breaking locks, explosives). */
+function stepRaidAndFortify(sim: Simulation, a: Agent, t: Task): Step {
+  const d = t.data;
+  const s = sim.world.structures.get(d.structure);
+  if (!s) return fail(sim, a, t, 'The structure no longer exists.');
+  const def = STRUCTURES[s.type];
+  const r = approachStructure(sim, a, s, 1.7);
+  if (r === 'blocked') return fail(sim, a, t, 'Cannot reach it.');
+  if (r === 'moving') { if (sim.tick - t.startedTick > 600) return fail(sim, a, t, 'Took too long to get there.'); return 'running'; }
+  faceTowards(a, s.x + s.w / 2, s.y + s.h / 2);
+  const name = def.name.toLowerCase();
+  const ownerName = s.groupId ? sim.groups.get(s.groupId)?.name ?? 'a group' : s.ownerId ? sim.agentById.get(s.ownerId)?.name ?? 'someone' : 'nobody';
+  switch (t.type) {
+    case 'lock': {
+      a.anim = 'work';
+      if (++d.progress < 10) return 'running';
+      if (!sim.removeItem(a.inventory, 'lock', 1)) return fail(sim, a, t, 'You no longer have a lock.');
+      s.locked = true; s.lockMaxHp = TIERS[s.tier ?? 0].lockHp; s.lockHp = s.lockMaxHp;
+      sim.dirty.structures = true;
+      sim.emit({ type: 'locked', text: `${a.name} fitted a lock to ${ownerName === a.name ? 'their' : ownerName + "'s"} ${name}.`, importance: 2, actors: [a.id], x: s.x, y: s.y, radius: 5, wtext: `{0} fitted a lock to a ${name}.`, data: { structure: s.id } });
+      return done(sim, a, `Locked ${name} ${s.id}. Only you${s.groupId ? ' and your group' : ''} can open it now; others would have to break in.`);
+    }
+    case 'upgrade': {
+      const tier = s.tier ?? 0;
+      const cost = upgradeCost(s.w, s.h, tier + 1);
+      if (!d.paid) {
+        for (const [k, v] of Object.entries(cost)) if ((a.inventory[k] ?? 0) < v) return fail(sim, a, t, `You no longer have ${v} ${k}.`);
+        for (const [k, v] of Object.entries(cost)) { sim.removeItem(a.inventory, k, v); sim.consumed(k, v); }
+        d.paid = true;
+      }
+      a.anim = 'build';
+      d.progress += workSpeed(a, 'building') * (a.inventory.hammer ? 1.5 : 1);
+      if (d.progress < 25 * s.w * s.h * (tier + 1)) return 'running';
+      const oldMax = s.maxHp;
+      s.tier = tier + 1;
+      s.maxHp = Math.round(def.hp * TIERS[s.tier].hpMul);
+      s.hp = Math.min(s.maxHp, s.hp + (s.maxHp - oldMax));
+      if (s.locked) { s.lockMaxHp = TIERS[s.tier].lockHp; s.lockHp = s.lockMaxHp; }
+      sim.skillUp(a, 'building', 1);
+      sim.dirty.structures = true;
+      sim.emit({ type: 'fortified', text: `${a.name} reinforced ${ownerName === a.name ? 'their' : ownerName + "'s"} ${name} with ${TIERS[s.tier].name}.`, importance: 3, actors: [a.id], x: s.x, y: s.y, radius: 8, wtext: `{0} reinforced a ${name} with ${TIERS[s.tier].name}.`, data: { structure: s.id, tier: s.tier } });
+      return done(sim, a, `Upgraded ${name} ${s.id} to ${TIERS[s.tier].name} (durability ${s.maxHp}).`);
+    }
+    case 'force_open': {
+      if (!s.locked) return done(sim, a, 'It is no longer locked.');
+      if (!d.announced) {
+        d.announced = true;
+        sim.emit({ type: 'break_in', text: `${a.name} started breaking into ${ownerName}'s ${name}.`, importance: 5, actors: [a.id], x: s.x, y: s.y, radius: 14, wtext: `{0} is breaking into a locked ${name}.`, witnessTrigger: 'immediate_threat', data: { structure: s.id } });
+        for (const id of [s.ownerId, ...(s.groupId ? Object.keys(sim.groups.get(s.groupId)?.members ?? {}) : [])]) {
+          const o = id ? sim.agentById.get(id) : undefined;
+          if (!o || !o.alive || o.id === a.id || Math.hypot(o.x - s.x, o.y - s.y) > 30) continue;
+          sim.feedback(o, `You hear banging and splintering: someone is breaking into your ${name} at (${s.x},${s.y}).`, 'event');
+          sim.trigger(o, 'immediate_threat');
+        }
+      }
+      d.cooldown = (d.cooldown ?? 0) - 1;
+      a.anim = 'attack';
+      if (d.cooldown > 0) return 'running';
+      d.cooldown = 2;
+      const wpn = weaponOf(sim, a);
+      const tool = a.inventory.axe || a.inventory.hammer || a.inventory.pickaxe ? 2 : 1;
+      s.lockHp = (s.lockHp ?? 60) - (wpn.ranged ? 3 : wpn.damage) * tool * (0.8 + sim.rng.next() * 0.4);
+      if (sim.tick - t.startedTick > 400) return done(sim, a, `Gave up: the lock still holds (${Math.max(0, Math.round(s.lockHp))}/${s.lockMaxHp}).`);
+      if (s.lockHp > 0) return 'running';
+      s.locked = false; s.lockHp = 0;
+      a.stats.raids = (a.stats.raids ?? 0) + 1; sim.counters.raids++;
+      sim.dirty.structures = true;
+      sim.emit({ type: 'raid', text: `${a.name} broke the lock on ${ownerName}'s ${name}.`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 12, wtext: `{0} broke open a locked ${name}.`, data: { structure: s.id, owner: s.ownerId, group: s.groupId } });
+      sim.remember(a, 'episodic', `I broke the lock on ${ownerName}'s ${name} at (${s.x},${s.y}).`, 7, 'self');
+      return done(sim, a, `The lock on ${name} ${s.id} is broken. It holds: ${Object.entries(s.inventory).map(([k, v]) => `${v} ${k}`).join(', ') || 'nothing'}. Taking from it is theft.`);
+    }
+    case 'blast': {
+      a.anim = 'work';
+      if (++d.progress < 3) return 'running';
+      if (!sim.removeItem(a.inventory, 'satchel_charge', 1)) return fail(sim, a, t, 'You no longer have a satchel charge.');
+      sim.consumed('satchel_charge', 1);
+      sim.explosions.push({ x: s.x + s.w / 2, y: s.y + s.h / 2, at: sim.tick + 8, target: s.id, by: a.id });
+      sim.emit({ type: 'charge_planted', text: `${a.name} planted a satchel charge on ${ownerName}'s ${name}.`, importance: 5, actors: [a.id], x: s.x, y: s.y, radius: 6, wtext: `{0} planted an explosive on a ${name}!`, witnessTrigger: 'immediate_threat', data: { structure: s.id } });
+      sim.trigger(a, 'immediate_threat');
+      return done(sim, a, `Charge planted on ${name} ${s.id}. It explodes in about 8 minutes, hurting anyone within 3 tiles. Get clear!`);
+    }
+  }
+  return 'failed';
 }

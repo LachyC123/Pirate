@@ -26,8 +26,9 @@ export interface StructureView {
   id: string; type: string; x: number; y: number; w: number; h: number;
   complete: boolean; progress: number; hp: number; maxHp: number;
   owner: string | null; group: string | null; label?: string; lit?: boolean; crop?: number;
+  tier?: number; locked?: boolean;
 }
-export interface ContainerView { id: string; x: number; y: number; kind: string; empty: boolean }
+export interface ContainerView { id: string; x: number; y: number; kind: string; empty: boolean; drop?: boolean }
 
 /** Compact per-agent frame used for rendering (sent ~5 times a second). */
 export interface AgentFrame {
@@ -51,7 +52,7 @@ export interface AgentSummary {
   provider: string; groupId: string | null; groupName: string | null; isLeader: boolean;
   health: number; satiety: number; hydration: number; energy: number;
   action: string; emotion: string; thought: string; status: 'thinking' | 'acting' | 'idle' | 'dead' | 'fallback';
-  appearance: Appearance; fighting: boolean; talking: boolean; building: boolean; injured: boolean;
+  appearance: Appearance; fighting: boolean; talking: boolean; building: boolean; injured: boolean; playstyle: string | null;
 }
 
 export interface Appearance { skin: number; hair: number; hairStyle: number; shirt: number; pants: number; build: number; accessory: number }
@@ -77,6 +78,7 @@ export interface StatsView {
   api: { requests: number; inFlight: number; queued: number; failures: number; invalid: number; inputTokens: number; outputTokens: number; costUsd: number; reservedUsd: number; budgetUsd: number; status: string; avgLatencyMs: number };
   ended: string | null; pausedReason: string | null; zone?: { x: number; y: number; r: number } | null;
   sandbox: boolean; interventions: number;
+  season?: { season: string; dayOfSeason: number; daysLeft: number } | null;
 }
 
 export type ServerMessage =
@@ -88,7 +90,7 @@ export type ServerMessage =
   | { t: 'containers'; containers: ContainerView[] }
   | { t: 'events'; events: WorldEventView[] }
   | { t: 'speech'; agentId: string; text: string; tick: number; kind: 'say' | 'think' }
-  | { t: 'fx'; kind: 'arrow' | 'bullet' | 'hit' | 'death'; x: number; y: number; x2?: number; y2?: number }
+  | { t: 'fx'; kind: 'arrow' | 'bullet' | 'hit' | 'death' | 'explosion'; x: number; y: number; x2?: number; y2?: number }
   | { t: 'stats'; stats: StatsView }
   | { t: 'agents'; agents: AgentSummary[] }
   | { t: 'groups'; groups: GroupView[] }

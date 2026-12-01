@@ -4,7 +4,7 @@
  * state (their memories, thoughts or prompts); other people are described only by what is
  * outwardly observable.
  */
-import { ITEMS, STRUCTURES, NODES, TERRAIN_NAMES, timeOfDay, itemWeight, CARRY_CAPACITY, MINUTES_PER_DAY, darkness } from '../../shared/catalog';
+import { ITEMS, STRUCTURES, NODES, TERRAIN_NAMES, TIERS, timeOfDay, itemWeight, CARRY_CAPACITY, MINUTES_PER_DAY, darkness, seasonAt } from '../../shared/catalog';
 import type { Simulation } from '../sim/simulation';
 import { describeVisibleActivity } from '../sim/simulation';
 import type { Agent } from '../sim/types';
@@ -51,7 +51,8 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
   L();
 
   // ------------------------------------------------ condition
-  L(`# Condition — ${tod.label}${tod.isNight ? ' (night)' : darkness(sim.tick) > 0 ? ' (dusk/dawn)' : ''}, weather: ${sim.weather.kind}`);
+  const sea = sim.config.seasons ? seasonAt(sim.tick, sim.config.seasonLengthDays) : null;
+  L(`# Condition — ${tod.label}${tod.isNight ? ' (night)' : darkness(sim.tick) > 0 ? ' (dusk/dawn)' : ''}, weather: ${sim.weather.kind}${sea ? `, ${sea.season} (day ${sea.dayOfSeason} of ${sim.config.seasonLengthDays}; ${sea.season === 'autumn' ? `winter in ${sea.daysLeft} day${sea.daysLeft > 1 ? 's' : ''}` : `${sea.daysLeft} day${sea.daysLeft > 1 ? 's' : ''} left`})` : ''}`);
   const cond = [`health ${r0(a.health)}`, `satiety ${r0(a.satiety)}`, `hydration ${r0(a.hydration)}`, `energy ${r0(a.energy)}`];
   if (a.bleeding) cond.push(`BLEEDING (severity ${a.bleeding}/3)`);
   if (a.illness > 0) cond.push(`ill (${r0(a.illness)})`);
@@ -279,6 +280,8 @@ function describeStructure(sim: Simulation, a: Agent, s: ReturnType<Simulation['
     const missing = Object.entries(def.materials).filter(([k, v]) => (s.delivered[k] ?? 0) < v).map(([k, v]) => `${v - (s.delivered[k] ?? 0)} ${k}`);
     parts.push(`UNDER CONSTRUCTION ${Math.round((s.labor / def.labor) * 100)}%${missing.length ? `, still needs ${missing.join(', ')}` : ''}`);
   } else {
+    if (s.tier) parts.push(`${TIERS[s.tier].name}-reinforced`);
+    if (s.locked) parts.push('LOCKED');
     if (s.hp < s.maxHp * 0.6) parts.push(`damaged (${r0(s.hp)}/${s.maxHp})`);
     if (s.type === 'campfire') parts.push((s.litUntil ?? 0) > sim.tick ? 'burning' : 'unlit (add_fuel)');
     if (s.type === 'farm_plot') parts.push(s.cropReadyTick ? (s.cropReadyTick <= sim.tick ? 'CROPS READY' : `growing, ready ${timeOfDay(s.cropReadyTick).label}`) : 'empty');

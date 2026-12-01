@@ -85,11 +85,12 @@ In the setup screen each provider shows whether it is configured, and every mode
 - **Overlays:** territory (derived from real occupation), population, resources, settlements, combat, trade routes, destinations, recent deaths, construction, danger, the selected agent's perception (what it has explored), name labels.
 - **Inspector:** portrait, model, controller label, needs, inventory, skills, personality, emotion, latest generated thought, goals, beliefs, relationships, private memories, conversations, personal timeline, and an audit trail of every decision including the exact situation report sent to the model.
 - **Event feed, History archive** (search and filter by person, faction or category), **Analytics** (model comparison, population, needs, social, conflict, organisation, inequality, spend), **Experiments** (load, snapshots, branches, rerun a seed, export JSON/CSV, replay).
+- **Play styles & drama:** locks, raids, explosives and building tiers; optional seasons and supply drops; observer-only play-style labels (⚔ Killer, 🗡 Raider, 💰 Trader, ⚕ Medic, 🏰 Builder, 🌾 Farmer, 🕊 Peacemaker, 🧭 Scavenger, 🌲 Hermit); a kill feed; and a 🎬 auto-director camera.
 - **Sandbox mode** (opt-in at setup): observer interventions such as shortages, supply caches, disease, earthquakes, storms and wolves. Every intervention is recorded in history and analytics.
 
 ## Presets
 
-Standard civilization · Extreme scarcity · AI model competition (4 × 25 on different providers) · Identical minds · Memory experiment (full / one-day / none) · Traditional AI versus LLM · One-life battle royale (shrinking zone) · Offline demo (mock AI).
+Standard civilization · Extreme scarcity · **Wasteland (Rust-like: seasons, supply drops, raiding)** · AI model competition (4 × 25 on different providers) · Identical minds · Memory experiment (full / one-day / none) · Traditional AI versus LLM · One-life battle royale (shrinking zone) · Offline demo (mock AI).
 
 ## Commands
 

@@ -9,6 +9,7 @@ import { WorldPanel } from './WorldPanel';
 import { OverlayPanel, ReplayBar } from './WorldWidgets';
 import { portraitUrl } from './portrait';
 import { setSound, soundOn } from '../audio';
+import { KillFeed } from './Broadcast';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 
@@ -20,6 +21,7 @@ export function MobileTopBar() {
   const connected = useStore((s) => s.connected);
   const [menu, setMenu] = useState(false);
   const [sound, setSnd] = useState(soundOn);
+  const director = useStore((s) => s.director);
   const go = (v: View) => { store.set({ view: v }); setMenu(false); };
   return (
     <div className="topbar m-top">
@@ -46,6 +48,7 @@ export function MobileTopBar() {
             <button className={`btn ${view === 'experiments' ? 'active' : ''}`} onClick={() => go('experiments')}>🗂 Experiments</button>
             <button className={`btn ${view === 'setup' ? 'active' : ''}`} onClick={() => go('setup')}>＋ New experiment</button>
             {exp && <button className="btn" onClick={() => { void control('save'); setMenu(false); }}>💾 Save snapshot</button>}
+            <button className={`btn ${director ? 'active' : ''}`} onClick={() => { store.set({ director: !director }); setMenu(false); }}>🎬 Auto-director {director ? 'on' : 'off'}</button>
             <button className="btn" onClick={() => { setSound(!sound); setSnd(!sound); }}>{sound ? '🔊 Sound on' : '🔈 Sound off'}</button>
           </div>
         </div>
@@ -83,6 +86,7 @@ export function MobileObserve() {
         {stats?.pausedReason && <div className="banner m-banner">{stats.pausedReason}</div>}
         {!stats?.pausedReason && stats && !stats.running && !stats.ended && !replay?.active && <div className="banner info m-banner">Paused — tap ▶ to run</div>}
         <ReplayBar />
+        <KillFeed />
         {summary && sheet !== 'agent' && (
           <div className="m-card" onClick={() => setSheet('agent')}>
             <img src={portraitUrl(summary.appearance, 44)} alt="" />

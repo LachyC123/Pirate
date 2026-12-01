@@ -5,6 +5,7 @@ import { TILE, CHAR_W, CHAR_H, CHAR_COLS, CHAR_ROWS, ANIMAL_FRAME, ANIMAL_COLS }
 import { STRUCTURES } from '../../shared/catalog';
 import { FLAG_BLEEDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_TALKING, type AgentFrame } from '../../shared/protocol';
 import { T } from '../../shared/catalog';
+import { directorHold } from '../ui/Broadcast';
 
 const CHUNK = 32;
 const FLAT = new Set(['farm_plot', 'meeting_area']);
@@ -42,6 +43,10 @@ export class WorldScene extends Phaser.Scene {
   private fog!: Phaser.GameObjects.Rectangle;
   private rain!: Phaser.GameObjects.Particles.ParticleEmitter;
   private glints: Phaser.GameObjects.Image[] = [];
+  private snow!: Phaser.GameObjects.Particles.ParticleEmitter;
+  private winterTint!: Phaser.GameObjects.Rectangle;
+  private smokeLayer!: Phaser.GameObjects.Graphics;
+  private lockIcons = new Map<string, Phaser.GameObjects.Text>();
   private fxLayer!: Phaser.GameObjects.Graphics;
   private selRing!: Phaser.GameObjects.Graphics;
   private versions = { world: -1, nodes: -1, struct: -1 };
@@ -71,11 +76,18 @@ export class WorldScene extends Phaser.Scene {
       x: { min: 0, max: width }, y: -20, lifespan: 700, speedY: { min: 520, max: 680 }, speedX: { min: -90, max: -60 },
       quantity: 3, frequency: 20, alpha: { start: 0.55, end: 0.2 }, emitting: false,
     }).setScrollFactor(0).setDepth(1_850_000);
+    this.snow = this.add.particles(0, 0, 'snowflake', {
+      x: { min: 0, max: width }, y: -10, lifespan: 4200, speedY: { min: 40, max: 90 }, speedX: { min: -30, max: 20 },
+      quantity: 2, frequency: 60, alpha: { start: 0.95, end: 0.4 }, scale: { min: 1, max: 2.2 }, emitting: false,
+    }).setScrollFactor(0).setDepth(1_850_001);
+    this.winterTint = this.add.rectangle(0, 0, width, height, 0xdfe8f2, 0).setScrollFactor(0).setOrigin(0).setDepth(1_780_000);
+    this.smokeLayer = this.add.graphics().setDepth(1_400_000);
     for (let i = 0; i < 70; i++) this.glints.push(this.add.image(0, 0, 'glint0').setVisible(false).setDepth(-900).setAlpha(0.8));
     this.scale.on('resize', (s: Phaser.Structs.Size) => {
       if (s.width < 16 || s.height < 16) return;
       this.night.resize(s.width, s.height);
       this.fog.setSize(s.width, s.height);
+      this.winterTint.setSize(s.width, s.height);
       (this.rain as any).setConfig?.({});
     });
     this.setupInput();
@@ -92,6 +104,9 @@ export class WorldScene extends Phaser.Scene {
     const drop = document.createElement('canvas'); drop.width = 1; drop.height = 7;
     const dg = drop.getContext('2d')!; dg.fillStyle = 'rgba(190,210,255,0.9)'; dg.fillRect(0, 0, 1, 7);
     this.textures.addCanvas('raindrop', drop);
+    const flake = document.createElement('canvas'); flake.width = flake.height = 3;
+    const fg = flake.getContext('2d')!; fg.fillStyle = 'rgba(255,255,255,0.95)'; fg.fillRect(1, 0, 1, 3); fg.fillRect(0, 1, 3, 1);
+    this.textures.addCanvas('snowflake', flake);
     for (let f = 0; f < 4; f++) this.textures.addCanvas('glint' + f, art.drawWaterGlint(f));
   }
 
@@ -136,7 +151,7 @@ export class WorldScene extends Phaser.Scene {
       }
       if (!this.drag || !p.isDown) return;
       const dx = p.x - this.drag.x, dy = p.y - this.drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 4) { this.drag.moved = true; store.set({ follow: false }); }
+      if (Math.abs(dx) + Math.abs(dy) > 4) { this.drag.moved = true; store.set({ follow: false }); directorHold.until = performance.now() + 20000; }
       if (this.drag.moved) cam.setScroll(this.drag.sx - dx / cam.zoom, this.drag.sy - dy / cam.zoom);
     });
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
@@ -198,6 +213,7 @@ export class WorldScene extends Phaser.Scene {
     this.updateCamera();
     this.updateLighting();
     this.updateGlints(time);
+    this.updateSmoke(time);
     if (time - this.lastOverlay > 900 || this.overlayKey !== [...s.overlays].join(',') + s.selected) { this.lastOverlay = time; this.overlayKey = [...s.overlays].join(',') + s.selected; this.drawOverlays(); }
     if (s.focusTile && s.focusTile.at !== this.lastFocus) { this.lastFocus = s.focusTile.at; this.focusOn(s.focusTile.x, s.focusTile.y); }
     const cam = this.cameras.main;
@@ -273,12 +289,20 @@ export class WorldScene extends Phaser.Scene {
       rec.img.setData('struct', st);
       rec.img.setData('baseKey', key.slice(0, -2));
       rec.img.setAlpha(st.hp < st.maxHp * 0.35 && st.complete ? 0.8 : 1);
+      // reinforced tiers: stone reads cooler grey, metal reads steel blue
+      if (st.tier === 2) rec.img.setTint(0xb4c6dc); else if (st.tier === 1) rec.img.setTint(0xc9c9cf); else rec.img.clearTint();
+      const lockIcon = this.lockIcons.get(st.id);
+      if (st.locked) {
+        const li = lockIcon ?? this.add.text(0, 0, '🔒', { fontSize: '9px' }).setOrigin(0.5, 1).setDepth(1_200_001).setResolution(2);
+        li.setPosition(st.x * TILE + st.w * TILE - 4, (st.y + st.h) * TILE - 2);
+        this.lockIcons.set(st.id, li);
+      } else if (lockIcon) { lockIcon.destroy(); this.lockIcons.delete(st.id); }
       if (st.label && (st.type === 'banner' || st.type === 'grave')) {
         if (!rec.label) rec.label = this.add.text(0, 0, '', { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: '#f4ead5', stroke: '#1a1410', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(1_200_000).setResolution(2);
         rec.label.setText(st.label).setPosition(st.x * TILE + st.w * 8, st.y * TILE - 18);
       }
     }
-    for (const [id, rec] of this.structSprites) if (!seen.has(id)) { rec.img.destroy(); rec.label?.destroy(); this.structSprites.delete(id); }
+    for (const [id, rec] of this.structSprites) if (!seen.has(id)) { rec.img.destroy(); rec.label?.destroy(); this.structSprites.delete(id); this.lockIcons.get(id)?.destroy(); this.lockIcons.delete(id); }
     // containers
     const cseen = new Set<string>();
     for (const c of s.containers) {
@@ -490,6 +514,12 @@ export class WorldScene extends Phaser.Scene {
           const ang = i * 1.256 + f.t;
           this.fxLayer.fillRect(f.x * TILE + Math.cos(ang) * p * 10, f.y * TILE - 10 + Math.sin(ang) * p * 10, 2, 2);
         }
+      } else if (f.kind === 'explosion') {
+        const r = 6 + p * 46;
+        this.fxLayer.fillStyle(0xfff3b0, 0.85 * (1 - p)).fillCircle(f.x * TILE, f.y * TILE, r * 0.45);
+        this.fxLayer.fillStyle(0xff7a1a, 0.6 * (1 - p)).fillCircle(f.x * TILE, f.y * TILE, r * 0.75);
+        this.fxLayer.lineStyle(3, 0x4a4a4a, 0.7 * (1 - p)).strokeCircle(f.x * TILE, f.y * TILE, r);
+        if (age < 40) this.cameras.main.shake(260, 0.006);
       } else if (f.kind === 'death') {
         this.fxLayer.fillStyle(0xdddddd, 0.6 * (1 - p));
         this.fxLayer.fillCircle(f.x * TILE, f.y * TILE - 6 - p * 14, 4 + p * 10);
@@ -506,6 +536,7 @@ export class WorldScene extends Phaser.Scene {
       const cx = cam.scrollX + cam.width / 2, cy = cam.scrollY + cam.height / 2;
       cam.setScroll(cam.scrollX + (f.x - cx) * 0.2, cam.scrollY + (f.y - cy) * 0.2);
       if (++f.t > 40 || Math.hypot(f.x - cx, f.y - cy) < 2) { cam.centerOn(f.x, f.y); this.focusTarget = null; }
+      return; // a requested focus wins over follow until it arrives
     }
     if (s.follow && s.selected) {
       const a = this.agentSprites.get(s.selected);
@@ -543,10 +574,32 @@ export class WorldScene extends Phaser.Scene {
       }
     }
     this.fog.setFillStyle(0xc8d0d8, weather === 'fog' ? 0.32 : 0);
+    const season = s.stats?.season?.season;
+    this.winterTint.setFillStyle(0xe4ecf5, season === 'winter' ? 0.3 : season === 'autumn' ? 0.0 : 0);
+    const snowing = season === 'winter' && !!s.stats?.running;
+    if (snowing !== this.snow.emitting) { if (snowing) this.snow.start(); else this.snow.stop(); }
+    if (snowing) { (this.snow as any).ops.x.end = cam.width + 60; this.snow.setQuantity(weather === 'storm' ? 9 : 5); }
     const raining = weather === 'rain' || weather === 'storm';
     if (raining !== this.rain.emitting) { if (raining) this.rain.start(); else this.rain.stop(); }
     if (raining) { this.rain.setQuantity(weather === 'storm' ? 7 : 3); (this.rain as any).ops.x.start = 0; (this.rain as any).ops.x.end = cam.width + 120; }
     if (weather === 'storm' && Math.random() < 0.0015) cam.flash(140, 220, 230, 255);
+  }
+
+  /** Red smoke columns rising from unopened supply drops, visible from afar. */
+  private updateSmoke(time: number) {
+    const g = this.smokeLayer;
+    g.clear();
+    for (const c of store.get().containers) {
+      if (!c.drop || c.empty) continue;
+      const bx = c.x * TILE + 8, by = c.y * TILE + 4;
+      for (let i = 0; i < 22; i++) {
+        const life = ((time / 3000) + i / 22) % 1;
+        const y = by - life * 210, x = bx + Math.sin(time / 650 + i * 1.7) * (3 + life * 22) + life * 14;
+        g.fillStyle(i % 4 === 0 ? 0x9a2a22 : i % 3 ? 0xe0392b : 0xff6b4a, 0.85 * (1 - life) ** 0.8).fillCircle(x, y, 4 + life * 13);
+      }
+      const pulse = 0.6 + Math.sin(time / 160) * 0.4;
+      g.fillStyle(0xffd9c2, 0.9 * pulse).fillCircle(bx, by + 2, 3);
+    }
   }
 
   private updateGlints(time: number) {

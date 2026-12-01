@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { store, useStore } from '../store';
 import { portraitUrl } from './portrait';
+import { PLAYSTYLE } from './Broadcast';
 import type { AgentSummary } from '../../shared/protocol';
 
 const FILTERS: [string, (a: AgentSummary) => boolean][] = [
@@ -58,7 +59,7 @@ export function AgentList() {
             <div key={a.id} className={`agent-row ${selected === a.id ? 'sel' : ''} ${a.alive ? '' : 'dead'}`} onClick={() => store.set({ selected: a.id })} onDoubleClick={() => store.set({ selected: a.id, follow: true })}>
               <img src={portraitUrl(a.appearance, 34)} alt="" />
               <div style={{ minWidth: 0 }}>
-                <div className="name"><span className={`dot status-dot ${a.status}`} />{g && <span className="dot" style={{ background: g.color }} title={g.name} />}<span>{a.name}</span>{a.isLeader && <span title="Leader">👑</span>}</div>
+                <div className="name"><span className={`dot status-dot ${a.status}`} />{g && <span className="dot" style={{ background: g.color }} title={g.name} />}<span>{a.name}</span>{a.isLeader && <span title="Leader">👑</span>}{a.playstyle && PLAYSTYLE[a.playstyle] && <span title={`Play style so far: ${PLAYSTYLE[a.playstyle][1]}`}>{PLAYSTYLE[a.playstyle][0]}</span>}</div>
                 <div className="sub">{a.alive ? a.action : a.action}</div>
               </div>
               <div style={{ display: 'grid', gap: 4, justifyItems: 'end' }}>

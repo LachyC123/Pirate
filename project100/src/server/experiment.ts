@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ExperimentConfigSchema, type ExperimentConfig } from '../shared/config';
-import { MINUTES_PER_DAY, timeOfDay, STRUCTURES } from '../shared/catalog';
+import { MINUTES_PER_DAY, timeOfDay, STRUCTURES, seasonAt } from '../shared/catalog';
 import type { ServerMessage, StatsView } from '../shared/protocol';
 import { Simulation } from './sim/simulation';
 import { Cognition } from './ai/cognition';
@@ -177,6 +177,7 @@ export class Experiment {
       },
       ended: this.sim.ended, pausedReason: this.pausedReason ?? (this.cognition.unavailableReason && this.config.onUnavailable === 'wait' ? `Waiting for AI provider: ${this.cognition.unavailableReason}` : null),
       zone: this.sim.zone, sandbox: this.config.sandbox, interventions: this.sim.interventions.length,
+      season: this.config.seasons ? seasonAt(this.sim.tick, this.config.seasonLengthDays) : null,
     };
   }
 

@@ -163,6 +163,7 @@ export function respondToProposal(sim: Simulation, a: Agent, prop: Proposal, acc
     transfer(sim, a, from, prop.receive ?? []);
     prop.status = 'accepted';
     sim.counters.trades++; sim.counters.proposalsAccepted++;
+    from.stats.trades = (from.stats.trades ?? 0) + 1; a.stats.trades = (a.stats.trades ?? 0) + 1;
     const desc = `${from.name} traded ${describeItems(prop.give)} to ${a.name} for ${describeItems(prop.receive)}.`;
     sim.emit({ type: 'trade', text: desc, importance: 4, actors: [from.id, a.id], x: a.x, y: a.y, radius: 6, wtext: '{0} and {1} traded goods.', data: { give: prop.give, receive: prop.receive } });
     sim.remember(from, 'social', `I traded ${describeItems(prop.give)} to ${sim.nameFor(from, a.id)} for ${describeItems(prop.receive)}.`, 5, 'self', [a.id]);

@@ -62,6 +62,11 @@ export const ExperimentConfigSchema = z.object({
   storePrompts: z.boolean().default(true),
   autosaveMinutes: z.number().min(30).max(2880).default(240),
   wildlife: z.boolean().default(true),
+  /** Seasons change every N days; winter is cold and plants stop growing. */
+  seasons: z.boolean().default(false),
+  seasonLengthDays: z.number().min(1).max(60).default(5),
+  /** Supply crates dropped from the sky at random places, marked by red smoke. */
+  supplyDrops: z.enum(['off', 'rare', 'frequent']).default('off'),
 });
 export type ExperimentConfig = z.infer<typeof ExperimentConfigSchema>;
 
@@ -136,6 +141,14 @@ export const PRESETS: PresetInfo[] = [
     id: 'battle_royale', title: 'One-life battle royale',
     summary: 'A safe zone shrinks each day. Last survivor wins; alliances remain possible.',
     build: () => ({ ...base('One-life battle royale', 'battle_royale'), shrinkingZone: true, victory: 'last_individual', startingEquipment: 'random', mapSize: 'small' }),
+  },
+  {
+    id: 'wasteland', title: 'Wasteland (Rust-like)',
+    summary: 'Harsh world with seasons and brutal winters, frequent supply drops, locks and raiding. Every play style has a payoff; nobody is told which to choose.',
+    build: () => ({
+      ...base('Wasteland', 'wasteland'), difficulty: 'normal', resourceAbundance: 0.75, regeneration: 0.75, startingEquipment: 'random',
+      combatLethality: 1.2, seasons: true, seasonLengthDays: 4, supplyDrops: 'frequent',
+    }),
   },
   {
     id: 'mock_demo', title: 'Offline demo (mock AI)',

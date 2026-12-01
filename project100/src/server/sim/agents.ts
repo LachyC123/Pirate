@@ -87,7 +87,7 @@ export function createAgents(config: ExperimentConfig, world: World): Agent[] {
       lastReflectionDay: 0, lastDecision: null, awaitingReplyFrom: null, lastAttackedBy: null, lastAttackedTick: -9999, combatTarget: null,
       explored: new Uint8Array(chunkW * chunkH), knownPlaces: {}, knownAgents: {}, knownNodes: {}, knownStructures: {}, relationships: {},
       groupId: null, conversationId: null,
-      stats: { foodEaten: 0, gathered: {}, given: 0, received: 0, damageDealt: 0, kills: 0, treated: 0, built: 0, conversations: 0, stolen: 0 },
+      stats: { foodEaten: 0, gathered: {}, given: 0, received: 0, damageDealt: 0, kills: 0, treated: 0, built: 0, conversations: 0, stolen: 0, trades: 0, raids: 0, farmed: 0, searched: 0 },
     };
     for (const k of ['knife', 'axe', 'spear'] as const) if (a.inventory[k] && !a.equipped.weapon) a.equipped.weapon = k;
     return a;

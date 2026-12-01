@@ -22,7 +22,7 @@ import { itemValue } from '../shared/catalog';
 
 const PORT = Number(process.env.P100_PORT ?? 8100);
 let HOST = process.env.P100_HOST ?? '127.0.0.1';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 let current: Experiment | null = null;
 const clients = new Set<WebSocket>();

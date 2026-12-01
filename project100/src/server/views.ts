@@ -23,7 +23,7 @@ export function nodeViews(sim: Simulation, ids?: Iterable<number>): NodeView[] {
 }
 
 export function containerViews(sim: Simulation): ContainerView[] {
-  return sim.world.containers.map((c) => ({ id: c.id, x: c.x, y: c.y, kind: c.kind, empty: Object.keys(c.inventory).length === 0 }));
+  return sim.world.containers.map((c) => ({ id: c.id, x: c.x, y: c.y, kind: c.kind, empty: Object.keys(c.inventory).length === 0, drop: c.ruinId === 'drop' || undefined }));
 }
 
 export function structureViews(sim: Simulation): StructureView[] {
@@ -31,6 +31,7 @@ export function structureViews(sim: Simulation): StructureView[] {
     id: s.id, type: s.type, x: s.x, y: s.y, w: s.w, h: s.h, complete: s.complete, progress: Math.min(1, s.labor / STRUCTURES[s.type].labor),
     hp: Math.round(s.hp), maxHp: s.maxHp, owner: s.ownerId, group: s.groupId, label: s.label,
     lit: s.type === 'campfire' ? (s.litUntil ?? 0) > sim.tick : undefined,
+    tier: s.tier || undefined, locked: s.locked || undefined,
     crop: s.type === 'farm_plot' ? (s.cropReadyTick ? Math.min(1, (sim.tick - (s.plantedTick ?? sim.tick)) / Math.max(1, s.cropReadyTick - (s.plantedTick ?? 0))) : -1) : undefined,
   }));
 }
@@ -100,6 +101,7 @@ export function agentSummaries(sim: Simulation, config: Simulation['config']): A
       health: Math.round(a.health), satiety: Math.round(a.satiety), hydration: Math.round(a.hydration), energy: Math.round(a.energy),
       action: describeAction(a), emotion: a.emotion, thought: a.thought.slice(0, 240), status: agentStatus(a), appearance: a.appearance,
       fighting: a.anim === 'attack' || !!a.combatTarget, talking: !!a.conversationId, building: a.anim === 'build', injured: a.health < 60 || a.bleeding > 0,
+      playstyle: playstyle(sim, a).label,
     };
   });
 }
@@ -134,6 +136,7 @@ export function agentDetail(sim: Simulation, a: Agent, db: ExperimentDB | null, 
     knownPlaces: Object.values(a.knownPlaces).filter((p) => p.kind !== 'container' && p.kind !== 'water' && p.kind !== 'sea' && p.kind !== 'corpse').length,
     knownAgents: Object.keys(a.knownAgents).length,
     explored: Buffer.from(a.explored).toString('base64'),
+    playstyle: playstyle(sim, a),
     stats: { ...a.stats, decisions: a.decisionCount, invalidDecisions: a.invalidDecisions, failedActions: a.failedActions, completedActions: a.completedActions },
     feedback: a.feedback.slice(-20),
     memories: db ? db.memoriesFor(a.id, 300) : sim.memory.all(a.id).slice(-300).reverse(),
@@ -181,6 +184,8 @@ export function modelAnalytics(sim: Simulation, cognitionStats: any) {
       kills: sum((a) => a.stats.kills), thefts: sum((a) => a.stats.stolen), structuresBuilt: sum((a) => a.stats.built),
       groupsFounded: founded, groupsLed, inGroups: alive.filter((a) => a.groupId).length,
       meanWealth: alive.length ? alive.reduce((s, a) => s + itemValue(a.inventory), 0) / alive.length : 0,
+      playstyles: members.reduce((acc: Record<string, number>, a) => { const p = playstyle(sim, a).label ?? 'survivor'; acc[p] = (acc[p] ?? 0) + 1; return acc; }, {}),
+      raids: sum((a) => a.stats.raids ?? 0),
       requests: cs.requests ?? 0, inputTokens: cs.inputTokens ?? 0, outputTokens: cs.outputTokens ?? 0, costUsd: cs.costUsd ?? 0,
       meanLatencyMs: cs.latencyCount ? cs.latencySum / cs.latencyCount : 0, providerFailures: cs.failures ?? 0,
     };
@@ -204,10 +209,35 @@ export function metricsRow(sim: Simulation, cognitionStats: any): Record<string,
     structures: [...sim.world.structures.values()].filter((s) => s.complete).length,
     gini: gini(wealth), meanWealth: avg(wealth),
     foodStock: alive.reduce((s, a) => s + food.reduce((t, f) => t + (a.inventory[f] ?? 0), 0), 0),
-    ...pick(sim.counters, ['conversations', 'messages', 'trades', 'gifts', 'attacks', 'kills', 'thefts', 'agreements', 'agreementsFulfilled', 'betrayals', 'alliances', 'groupsFounded', 'leadershipChanges', 'medicalAssists', 'structuresCompleted', 'votes', 'failedActions', 'completedActions']),
+    ...pick(sim.counters, ['raids', 'explosions', 'supplyDrops', 'conversations', 'messages', 'trades', 'gifts', 'attacks', 'kills', 'thefts', 'agreements', 'agreementsFulfilled', 'betrayals', 'alliances', 'groupsFounded', 'leadershipChanges', 'medicalAssists', 'structuresCompleted', 'votes', 'failedActions', 'completedActions']),
     produced: { ...sim.counters.produced }, consumed: { ...sim.counters.consumed },
     api: { requests: cognitionStats.requests, inputTokens: cognitionStats.inputTokens, outputTokens: cognitionStats.outputTokens, costUsd: cognitionStats.costUsd, invalid: cognitionStats.invalid, failures: cognitionStats.failures, meanLatencyMs: cognitionStats.latencyCount ? cognitionStats.latencySum / cognitionStats.latencyCount : 0 },
   };
+}
+
+/**
+ * Observer-only label summarising how an agent has actually behaved so far. Computed from
+ * recorded actions; never shown to the agents or included in any prompt.
+ */
+export function playstyle(sim: Simulation, a: Agent): { label: string | null; scores: Record<string, number> } {
+  const st = a.stats;
+  const daysAlive = ((a.alive ? sim.tick : a.deathTick ?? sim.tick) - a.bornTick) / MINUTES_PER_DAY;
+  const violent = st.kills * 5 + st.damageDealt / 40;
+  const raider = (st.raids ?? 0) * 4 + st.stolen * 2;
+  const scores: Record<string, number> = {
+    killer: violent,
+    raider,
+    trader: (st.trades ?? 0) * 2.5,
+    medic: st.treated * 3,
+    builder: st.built * 1.2,
+    farmer: (st.farmed ?? 0) * 1.5,
+    peacemaker: violent + raider > 0 || st.given === 0 ? 0 : st.given / 2 + st.conversations / 12,
+    scavenger: (st.searched ?? 0) * 0.8,
+    hermit: daysAlive >= 1 && st.conversations < 2 && !a.groupId ? 3 + daysAlive : 0,
+  };
+  let best: string | null = null, bv = 3.5;
+  for (const [k, v] of Object.entries(scores)) if (v > bv) { bv = v; best = k; }
+  return { label: best, scores: Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, Math.round(v * 10) / 10])) };
 }
 
 function avg(v: number[]) { return v.length ? v.reduce((s, x) => s + x, 0) / v.length : 0; }

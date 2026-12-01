@@ -27,6 +27,8 @@ All settings are in the setup screen and validated by `ExperimentConfigSchema` (
 | Max days, victory | 0 (none), none | Ends the run automatically |
 | Sandbox | off | Enables observer interventions (always recorded) |
 | Shrinking zone | off | Battle-royale safe zone |
+| Seasons | off | Spring/summer/autumn/winter, N days each; winter nearly stops plant growth and makes nights deadly |
+| Supply drops | off | rare (every 1.5–3 days) or frequent (every 0.5–1.2 days) crates of gear, marked by red smoke visible ~55 tiles away |
 | Store prompts | on | Compressed prompts kept for auditing |
 | Autosave | 240 min | In-world minutes between automatic snapshots |
 
@@ -40,6 +42,7 @@ All settings are in the setup screen and validated by `ExperimentConfigSchema` (
 | Identical minds | every agent identical in personality, background and skills |
 | Memory experiment | 34 full memory / 33 one-day memory / 33 no memory, same model |
 | Traditional AI versus LLM | 50 programmed baseline + 50 language-model agents |
+| Wasteland (Rust-like) | seasons (4 days each), frequent supply drops, random kit, reduced resources (0.75), lethality 1.2. Locks, raiding, explosives and building tiers exist in every preset; here they matter most |
 | One-life battle royale | shrinking zone, random kit, small map, last survivor wins (alliances still possible) |
 | Offline demo (mock AI) | 25 mock + 15 traditional; no key needed. Not genuine intelligence |
 

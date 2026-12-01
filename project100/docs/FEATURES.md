@@ -45,6 +45,15 @@
 - Sandbox interventions recorded in history and analytics. Optional synthesised sound.
 - Phone layout (full-screen map, pinch zoom, tap to select, bottom tabs and slide-up panels) and a one-click switch to let phones on the same Wi-Fi watch.
 
+**Play styles and world events**
+- Locks for houses, storehouses, chests and gates; breaking in by force (noisy, alerts owners), satchel charges (craftable or found), destroying structures to spill their contents. Raids are counted.
+- Building tiers: wood → stone → metal for houses, storage, walls, gates, watchtowers, workshops, shelters and fences (×2.5 and ×5 durability, tougher locks).
+- Seasons (optional): faster regrowth in spring, thirst in summer, slow growth in autumn, near-zero regrowth and deadly nights in winter; crops pause in winter.
+- Supply drops (optional): crates of valuable gear with a red smoke column; agents only learn of a drop if they see the plane and smoke.
+- Observer-only play-style labels computed from behaviour (killer, raider, trader, medic, builder, farmer, peacemaker, scavenger, hermit), shown in the list, inspector and model comparison. Never shown to agents.
+- Kill feed for deaths, fights, raids, explosions, thefts, drops and politics; auto-director camera that cuts to the most interesting action.
+- Wasteland (Rust-like) preset. Nobody is told which play style to choose.
+
 **Packaging**
 - Single-file Windows app (`Project100.exe`, built with Node's single-executable support around the official, checksum-verified Node.js runtime) with the UI embedded; settings in `%LOCALAPPDATA%\\Project100`; opens the browser automatically; detects an already-running copy.
 - API keys entered in the browser are saved to the local settings file. Only the computer running the app can enter or change them; other devices can watch and use the controls.

@@ -5,13 +5,14 @@
  * It is clearly labelled everywhere and never presented as language-model intelligence.
  */
 import type { Decision, Action } from '../../shared/decision';
-import { ITEMS, NODES, STRUCTURES, darkness } from '../../shared/catalog';
+import { ITEMS, NODES, STRUCTURES, LOCKABLE, darkness } from '../../shared/catalog';
 import type { Simulation } from '../sim/simulation';
 import type { Agent } from '../sim/types';
 import { Rng } from '../../shared/rng';
 
 /** The baseline answers a given person at most once every two hours, to avoid endless politeness loops. */
 const lastReply = new Map<string, number>();
+const lastInvite = new Map<string, number>();
 const FOODS = ['stew', 'cooked_meat', 'bread', 'cooked_fish', 'canned_food', 'vegetables', 'berries', 'wheat'];
 
 export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad:${a.id}:${sim.tick}`)): Decision {
@@ -111,10 +112,36 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
     return d({ type: 'explore' }, 'Look for food.', 'Find food', 'hungry');
   }
   const night = darkness(sim.tick) > 0.6;
+  if (a.cold > 40) {
+    const fire = Object.entries(a.knownStructures).map(([id]) => sim.world.structures.get(id)).find((st) => st && st.type === 'campfire' && (st.litUntil ?? 0) > sim.tick && Math.hypot(st.x - a.x, st.y - a.y) < 40);
+    if (fire && Math.hypot(fire.x - a.x, fire.y - a.y) > 2) return d({ type: 'move_to', target: fire.id }, 'I am freezing; get to the fire.', 'Get warm', 'cold');
+    const shelter = Object.entries(a.knownStructures).find(([id, st]) => st.complete && STRUCTURES[st.type].shelter && sim.world.structures.has(id) && Math.hypot(st.x - a.x, st.y - a.y) < 40);
+    if (shelter) return d({ type: 'sleep', target: shelter[0] }, 'Shelter from the cold.', 'Get warm', 'cold');
+    if ((a.inventory.wood ?? 0) >= 3 && (a.inventory.stone ?? 0) >= 2) return d({ type: 'build', structure: 'campfire' }, 'Light a fire before I freeze.', 'Get warm', 'cold');
+  }
   if (a.energy < 25 || (night && a.energy < 70)) {
     const shelter = Object.entries(a.knownStructures).find(([id, s]) => s.complete && STRUCTURES[s.type].shelter && (s.owner === a.id || (s.group && s.group === a.groupId)) && sim.world.structures.has(id));
     return d({ type: 'sleep', target: shelter?.[0] ?? null }, 'Time to rest.', 'Sleep', 'tired');
   }
+
+  // 4b. opportunities and threats specific to harsher worlds
+  const foodStock0 = FOODS.reduce((sum, f) => sum + (a.inventory[f] ?? 0), 0);
+  const drop = Object.values(a.knownPlaces).find((p) => p.kind === 'supply_drop' && sim.tick - p.tick < 1440 && Math.hypot(p.x - a.x, p.y - a.y) < 60 && !a.knownPlaces['cont:' + p.id]?.name.includes('empty'));
+  if (drop && P.courage + P.riskTolerance > 90) return d({ type: 'search', target: drop.id }, 'A supply crate! Get there before anyone else.', 'Reach the supply drop', 'excited');
+  if (a.inventory.lock) {
+    const mine = Object.keys(a.knownStructures).map((id) => sim.world.structures.get(id)).find((st) => st && st.complete && !st.locked && st.ownerId === a.id && LOCKABLE.has(st.type));
+    if (mine) return d({ type: 'lock', target: mine.id }, 'Lock up my things.', 'Secure my storage');
+  }
+  if (P.aggression > 65 && P.honesty < 40 && foodStock0 < 2 && a.satiety < 50) {
+    const loot = Object.keys(a.knownStructures).map((id) => sim.world.structures.get(id)).find((st) => st && st.complete && STRUCTURES[st.type].storage && st.ownerId !== a.id && !(st.groupId && st.groupId === a.groupId) && Math.hypot(st.x - a.x, st.y - a.y) < 30);
+    if (loot) {
+      if (loot.locked) {
+        if (a.inventory.satchel_charge) return d({ type: 'blast', target: loot.id }, 'Blow it open and take what I need.', 'Raid a storehouse', 'ruthless');
+        if (a.equipped.weapon) return d({ type: 'force_open', target: loot.id }, 'Break the lock; I need food more than they do.', 'Raid a storehouse', 'desperate');
+      } else return d({ type: 'take', target: loot.id }, 'Nobody is watching this storage.', 'Steal supplies', 'desperate');
+    }
+  }
+  if (sim.season() === 'autumn' && foodStock0 < 10 && knows(a, 'berries')) return d({ type: 'gather', resource: 'berries', quantity: 14 }, 'Winter is coming; stockpile food.', 'Stockpile for winter', 'worried');
 
   // 5. basic infrastructure
   const owns = (type: string) => Object.values(a.knownStructures).some((s) => s.type === type && (s.owner === a.id || (s.group && s.group === a.groupId)));
@@ -145,7 +172,8 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
     if (!a.groupId && P.authority + P.sociability > 120 && sim.tick > 1440 && (rel?.familiarity ?? 0) > 5) {
       return d({ type: 'create_group', name: `${a.name}'s Band`, text: 'Survivors who share food and protect each other.', value: 'leader', kind: 'any_member' }, 'People are stronger together; I will organise them.', 'Found a group', 'hopeful');
     }
-    if (a.groupId && !sim.agentById.get(t)!.groupId && (rel?.trust ?? 0) >= 0) return d({ type: 'invite_to_group', target: t, message: 'Join us. We look after our own.' }, 'Recruit a new member.', 'Grow the group', 'hopeful');
+    const invited = lastInvite.get(a.id + t);
+    if (a.groupId && !sim.agentById.get(t)!.groupId && (rel?.trust ?? 0) >= 0 && !(invited !== undefined && sim.tick - invited < 1440)) { lastInvite.set(a.id + t, sim.tick); return d({ type: 'invite_to_group', target: t, message: 'Join us. We look after our own.' }, 'Recruit a new member.', 'Grow the group', 'hopeful'); }
     if (!rel || rel.familiarity < 10) return d({ type: 'talk', target: t, message: `Hello, I'm ${a.name}. How are you managing out here?` }, 'Introduce myself.', 'Meet people', 'curious');
   }
   const cont = Object.values(a.knownPlaces).find((p) => p.kind === 'container' && !p.name.includes('empty') && Math.hypot(p.x - a.x, p.y - a.y) < 40);

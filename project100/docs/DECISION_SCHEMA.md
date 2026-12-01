@@ -30,7 +30,7 @@ Models cannot create items, move instantly, modify state directly, or claim an a
 
 ## Reconsideration triggers
 
-`task_completed, task_failed, conversation_completed, message_received, immediate_threat, attacked, critical_hunger, critical_thirst, low_health, exhausted, new_agent_nearby, proposal_received, nightfall, morning, item_received, ally_in_danger, death_witnessed`. Attacks, messages addressed to the agent, proposals and critical needs always trigger reconsideration. The others do so when the agent listed them, or as the simulation decides is relevant (for example a task completing).
+`task_completed, task_failed, conversation_completed, message_received, immediate_threat, attacked, critical_hunger, critical_thirst, low_health, exhausted, new_agent_nearby, proposal_received, nightfall, morning, item_received, ally_in_danger, death_witnessed, supply_drop, season_change`. Attacks, messages addressed to the agent, proposals and critical needs always trigger reconsideration. The others do so when the agent listed them, or as the simulation decides is relevant (for example a task completing).
 
 ## Actions
 
@@ -61,6 +61,8 @@ Parameters are flat fields on the `action` object. Ids must be copied from the s
 | `build` | `structure`, `x,y`, `forGroup`, `text`; walls/fences also `x2,y2` | Places a construction site, delivers materials, works |
 | `contribute` | `target` (site id) | Anyone can help any construction |
 | `repair` | `target` | |
+| `upgrade` | `target` | Wood → stone → metal (multiplies durability; tougher locks) |
+| `lock` | `target` | Needs a `lock` item; only owners and their group can open a locked house, storehouse, chest or gate |
 | `talk` | `target`, `message` | Walks within earshot, then speaks; everyone nearby hears |
 | `say` | `message` | Addressed to everyone nearby |
 | `end_conversation` | `message` | |
@@ -77,6 +79,8 @@ Parameters are flat fields on the `action` object. Ids must be copied from the s
 | `vote` | `proposalId`, `vote` | Resolved by the group's own decision rule |
 | `attack` | `target` (agent/animal), `mode` (until_surrender, until_dead, single) | |
 | `attack_structure` | `target` | Breaks walls, gates, anything |
+| `force_open` | `target` | Breaks a lock over time; noisy, owners nearby are alerted |
+| `blast` | `target` | Plants a `satchel_charge`; explodes ~8 minutes later, wrecking structures and hurting anyone within 3 tiles |
 | `surrender` | `target`, `message` | |
 
 ## Reflection schema (nightly, full-memory LLM agents)
