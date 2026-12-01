@@ -6,6 +6,7 @@ import { STRUCTURES } from '../../shared/catalog';
 import { FLAG_BLEEDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_HIDDEN, FLAG_TALKING, type AgentFrame } from '../../shared/protocol';
 import { T } from '../../shared/catalog';
 import { directorHold } from '../ui/Broadcast';
+import { Atlas } from './atlas';
 
 const CHUNK = 32;
 const FLAT = new Set(['farm_plot', 'meeting_area']);
@@ -15,6 +16,7 @@ export const cameraView = { x: 0, y: 0, w: 0, h: 0, zoom: 1 };
 export const sceneRef: { scene: WorldScene | null } = { scene: null };
 
 interface AgentSprite {
+  sheetKey: string;
   c: Phaser.GameObjects.Container;
   body: Phaser.GameObjects.Image;
   held: Phaser.GameObjects.Image;
@@ -88,6 +90,9 @@ export class WorldScene extends Phaser.Scene {
   private fog!: Phaser.GameObjects.Rectangle;
   private rain!: Phaser.GameObjects.Particles.ParticleEmitter;
   private glints: Phaser.GameObjects.Image[] = [];
+  private atlas!: Atlas;
+  private cullKey = '';
+  private cullAt = 0;
   private snow!: Phaser.GameObjects.Particles.ParticleEmitter;
   private winterTint!: Phaser.GameObjects.Rectangle;
   private smokeLayer!: Phaser.GameObjects.Graphics;
@@ -109,6 +114,7 @@ export class WorldScene extends Phaser.Scene {
     sceneRef.scene = this;
     (window as any).__p100scene = this;
     this.cameras.main.setBackgroundColor('#0d1b2a');
+    this.atlas = new Atlas(this);
     this.makeBaseTextures();
     this.overlay = this.add.graphics().setDepth(2_000_000);
     this.fxLayer = this.add.graphics().setDepth(1_500_000);
@@ -127,7 +133,7 @@ export class WorldScene extends Phaser.Scene {
     }).setScrollFactor(0).setDepth(1_850_001);
     this.winterTint = this.add.rectangle(0, 0, width, height, 0xdfe8f2, 0).setScrollFactor(0).setOrigin(0).setDepth(1_780_000);
     this.smokeLayer = this.add.graphics().setDepth(1_400_000);
-    for (let i = 0; i < 70; i++) this.glints.push(this.add.image(0, 0, 'glint0').setVisible(false).setDepth(-900).setAlpha(0.8));
+    for (let i = 0; i < 70; i++) this.glints.push(this.img(0, 0, 'glint0').setVisible(false).setDepth(-900).setAlpha(0.8));
     this.scale.on('resize', (s: Phaser.Structs.Size) => {
       if (s.width < 16 || s.height < 16) return;
       this.night.resize(s.width, s.height);
@@ -152,20 +158,29 @@ export class WorldScene extends Phaser.Scene {
     const flake = document.createElement('canvas'); flake.width = flake.height = 3;
     const fg = flake.getContext('2d')!; fg.fillStyle = 'rgba(255,255,255,0.95)'; fg.fillRect(1, 0, 1, 3); fg.fillRect(0, 1, 3, 1);
     this.textures.addCanvas('snowflake', flake);
-    for (let f = 0; f < 4; f++) this.textures.addCanvas('glint' + f, art.drawWaterGlint(f));
+    for (let f = 0; f < 4; f++) this.tex('glint' + f, () => art.drawWaterGlint(f));
   }
 
+  /** Generated images live in a shared atlas (see atlas.ts): `key` names an image, not a texture. */
   private tex(key: string, make: () => HTMLCanvasElement): string {
-    if (!this.textures.exists(key)) this.textures.addCanvas(key, make());
-    return key;
+    return this.atlas.has(key) ? key : this.atlas.add(key, make());
   }
 
   private sheet(key: string, make: () => HTMLCanvasElement, fw: number, fh: number, cols: number, rows: number): string {
-    if (!this.textures.exists(key)) {
-      const t = this.textures.addCanvas(key, make())!;
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) t.add(`${r}_${c}`, 0, c * fw, r * fh, fw, fh);
-    }
-    return key;
+    return this.atlas.has(key) ? key : this.atlas.add(key, make(), { fw, fh, cols, rows });
+  }
+
+  /** A new image showing atlas image `key` (or cell `sub` of sheet `key`). */
+  private img(x: number, y: number, key: string, sub?: string) {
+    return this.add.image(x, y, this.atlas.page(key), this.atlas.frame(key, sub));
+  }
+
+  /** Point an existing image at atlas image `key` (or cell `sub`), only when it changes. */
+  private show(img: Phaser.GameObjects.Image, key: string, sub?: string) {
+    const page = this.atlas.page(key), fr = this.atlas.frame(key, sub);
+    if (img.texture.key !== page) img.setTexture(page, fr);
+    else if (img.frame.name !== fr) img.setFrame(fr);
+    return img;
   }
 
   // ------------------------------------------------------------------ input
@@ -293,7 +308,42 @@ export class WorldScene extends Phaser.Scene {
     if (time - this.lastOverlay > 900 || this.overlayKey !== [...s.overlays].join(',') + s.selected) { this.lastOverlay = time; this.overlayKey = [...s.overlays].join(',') + s.selected; this.drawOverlays(); }
     if (s.focusTile && s.focusTile.at !== this.lastFocus) { this.lastFocus = s.focusTile.at; this.focusOn(s.focusTile.x, s.focusTile.y); }
     const cam = this.cameras.main;
+    this.cull(time);
+    this.atlas.flush();
     cameraView.x = cam.worldView.x / TILE; cameraView.y = cam.worldView.y / TILE; cameraView.w = cam.worldView.width / TILE; cameraView.h = cam.worldView.height / TILE; cameraView.zoom = cam.zoom;
+  }
+
+  /**
+   * Skip drawing anything outside the screen. Uses the camera filter rather than `visible`, so it
+   * never fights the code that shows and hides things for other reasons.
+   */
+  private cull(time: number) {
+    const cam = this.cameras.main;
+    // the camera's own worldView is only refreshed at render time, so work it out from scroll and zoom
+    const vw = cam.width / cam.zoom, vh = cam.height / cam.zoom;
+    const L = cam.scrollX + cam.width / 2 - vw / 2, T = cam.scrollY + cam.height / 2 - vh / 2;
+    const R = L + vw, B = T + vh;
+    const key = `${Math.round(L)},${Math.round(T)},${Math.round(vw)},${Math.round(vh)}`;
+    if (key === this.cullKey && time - this.cullAt < 250) return;
+    this.cullKey = key; this.cullAt = time;
+    const m = 24, id = cam.id;
+    const img = (o: Phaser.GameObjects.Image | Phaser.GameObjects.Text) => {
+      const w = o.displayWidth, h = o.displayHeight;
+      const x0 = o.x - o.originX * w, y0 = o.y - o.originY * h;
+      const on = x0 + w > L - m && x0 < R + m && y0 + h > T - m && y0 < B + m;
+      o.cameraFilter = on ? 0 : id;
+    };
+    for (const o of this.nodeSprites.values()) img(o);
+    for (const o of this.containerSprites.values()) img(o);
+    for (const o of this.corpseSprites.values()) img(o);
+    for (const r of this.structSprites.values()) { img(r.img); if (r.label) img(r.label); }
+    for (const o of this.lockIcons.values()) img(o);
+    for (const o of this.chunkImages) img(o);
+    for (const r of this.animalSprites.values()) img(r.img);
+    for (const a of this.agentSprites.values()) {
+      const on = a.c.x > L - 40 && a.c.x < R + 40 && a.c.y > T - 20 && a.c.y < B + 60;
+      a.c.cameraFilter = on ? 0 : id;
+    }
   }
 
   private buildWorld() {
@@ -337,9 +387,9 @@ export class WorldScene extends Phaser.Scene {
       const key = this.tex(`node_${n.k}_${state}_${variant}`, () => art.drawNode(n.k, state, variant));
       let img = this.nodeSprites.get(n.id);
       if (!img) {
-        img = this.add.image(n.x * TILE + 8, n.y * TILE + 16, key).setOrigin(0.5, 1).setDepth((n.y + 1) * TILE - 2);
+        img = this.img(n.x * TILE + 8, n.y * TILE + 16, key).setOrigin(0.5, 1).setDepth((n.y + 1) * TILE - 2);
         this.nodeSprites.set(n.id, img);
-      } else if (img.texture.key !== key) img.setTexture(key);
+      } else this.show(img, key);
     }
   }
 
@@ -357,11 +407,11 @@ export class WorldScene extends Phaser.Scene {
       let rec = this.structSprites.get(st.id);
       const depth = FLAT.has(st.type) ? -500 + st.y : (st.y + st.h) * TILE - 1;
       if (!rec) {
-        const img = this.add.image(st.x * TILE, (st.y + st.h) * TILE, key).setOrigin(0, 1).setDepth(depth);
+        const img = this.img(st.x * TILE, (st.y + st.h) * TILE, key).setOrigin(0, 1).setDepth(depth);
         img.setData('struct', st);
         rec = { img, key };
         this.structSprites.set(st.id, rec);
-      } else if (rec.key !== key) { rec.img.setTexture(key); rec.key = key; }
+      } else if (rec.key !== key) { this.show(rec.img, key); rec.key = key; }
       rec.img.setData('struct', st);
       rec.img.setData('baseKey', key.slice(0, -2));
       rec.img.setAlpha(st.hp < st.maxHp * 0.35 && st.complete ? 0.8 : 1);
@@ -385,8 +435,8 @@ export class WorldScene extends Phaser.Scene {
       cseen.add(c.id);
       const key = this.tex(`cont_${c.kind}_${c.empty ? 1 : 0}`, () => art.drawContainer(c.kind, c.empty));
       let img = this.containerSprites.get(c.id);
-      if (!img) { img = this.add.image(c.x * TILE + 8, c.y * TILE + 16, key).setOrigin(0.5, 1).setDepth((c.y + 1) * TILE - 3); this.containerSprites.set(c.id, img); }
-      else if (img.texture.key !== key) img.setTexture(key);
+      if (!img) { img = this.img(c.x * TILE + 8, c.y * TILE + 16, key).setOrigin(0.5, 1).setDepth((c.y + 1) * TILE - 3); this.containerSprites.set(c.id, img); }
+      else this.show(img, key);
     }
     for (const [id, img] of this.containerSprites) if (!cseen.has(id)) { img.destroy(); this.containerSprites.delete(id); }
     // corpses
@@ -396,7 +446,7 @@ export class WorldScene extends Phaser.Scene {
       if (this.corpseSprites.has(c.id)) continue;
       const ag = s.agentMap.get(c.agentId);
       const sheetKey = this.charSheet(c.agentId, ag?.appearance);
-      const img = this.add.image(c.x * TILE, c.y * TILE + 2, sheetKey, '0_8').setOrigin(0.5, (CHAR_H - 4) / CHAR_H).setDepth(c.y * TILE - 4);
+      const img = this.img(c.x * TILE, c.y * TILE + 2, sheetKey, '0_8').setOrigin(0.5, (CHAR_H - 4) / CHAR_H).setDepth(c.y * TILE - 4);
       this.corpseSprites.set(c.id, img);
     }
     for (const [id, img] of this.corpseSprites) if (!kseen.has(id)) { img.destroy(); this.corpseSprites.delete(id); }
@@ -411,7 +461,7 @@ export class WorldScene extends Phaser.Scene {
       const base = rec.img.getData('baseKey') as string;
       const key = `${base}_${frame}`;
       this.tex(key, () => art.drawStructure(st.type, st.w, st.h, { complete: st.complete, progress: st.progress, lit: st.lit, crop: st.crop, color, frame }));
-      if (rec.img.texture.key !== key) rec.img.setTexture(key);
+      this.show(rec.img, key);
     }
   }
 
@@ -419,7 +469,7 @@ export class WorldScene extends Phaser.Scene {
   private armorSheet(item: string, ap?: any): string {
     // the overlay is fitted to build, hair style and cap, so cache per appearance
     const key = `armor_${item}_${ap ? `${ap.build}${ap.hairStyle}${ap.accessory}` : 'x'}`;
-    if (this.textures.exists(key)) return key;
+    if (this.atlas.has(key)) return key;
     if (this.noArmorArt.has(item)) return '';
     const cnv = art.drawArmorSheet(item, ap) ?? null;
     if (!cnv) { this.noArmorArt.add(item); return ''; }
@@ -448,7 +498,7 @@ export class WorldScene extends Phaser.Scene {
       const summary = s.agentMap.get(f.id);
       if (!a) {
         const sheetKey = this.charSheet(f.id, summary?.appearance);
-        const body = this.add.image(0, 0, sheetKey, '0_0').setOrigin(0.5, (CHAR_H - 2) / CHAR_H);
+        const body = this.img(0, 0, sheetKey, '0_0').setOrigin(0.5, (CHAR_H - 2) / CHAR_H);
         const held = this.add.image(0, 0, '__DEFAULT').setVisible(false);
         const armor = this.add.image(0, 0, '__DEFAULT').setOrigin(0.5, (CHAR_H - 2) / CHAR_H).setVisible(false);
         const helm = this.add.image(0, 0, '__DEFAULT').setOrigin(0.5, (CHAR_H - 2) / CHAR_H).setVisible(false);
@@ -457,7 +507,7 @@ export class WorldScene extends Phaser.Scene {
         const label = this.add.text(0, 0, summary?.name ?? f.id, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '10px', color: '#ffffff', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
         const status = this.add.text(0, 0, '', { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: '#ffe08a', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
         const c = this.add.container(f.x * TILE, f.y * TILE, [marker, body, armor, helm, shield, held, label, status]);
-        a = { c, body, held, armor, helm, shield, shieldKey: '', armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, hist: [], px: f.x * TILE, py: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
+        a = { sheetKey, c, body, held, armor, helm, shield, shieldKey: '', armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, hist: [], px: f.x * TILE, py: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
         this.agentSprites.set(f.id, a);
       }
       a.frame = f;
@@ -474,7 +524,7 @@ export class WorldScene extends Phaser.Scene {
       else if (anim === 'work' || anim === 'build' || anim === 'eat') col = 3 + (Math.floor(t / 260) % 2);
       else if (anim === 'attack') col = 5 + (Math.floor(t / 130) % 2);
       else if (anim === 'sleep') { col = 7; row = 0; }
-      a.body.setFrame(`${row}_${col}`);
+      this.show(a.body, a.sheetKey, `${row}_${col}`);
       const alpha = f.s && (f.s & FLAG_HIDDEN) ? 0.62 : 1;
       if (a.c.alpha !== alpha) a.c.setAlpha(alpha);
       const bob = anim === 'idle' || anim === 'talk' ? Math.round(Math.sin(t / 420 + a.x) * 0.6) : 0;
@@ -482,8 +532,8 @@ export class WorldScene extends Phaser.Scene {
       // worn armour: overlay sheets share the body's frame layout
       for (const [img, item, keyProp] of [[a.armor, f.ar, 'armorKey'], [a.helm, f.hd, 'helmKey']] as const) {
         const want = item ? this.armorSheet(item, s.agentMap.get(f.id)?.appearance) : '';
-        if (want !== a[keyProp]) { a[keyProp] = want; if (want) img.setTexture(want, `${row}_${col}`).setVisible(true); else img.setVisible(false); }
-        if (want) { img.setFrame(`${row}_${col}`); img.y = bob; }
+        if (want !== a[keyProp]) { a[keyProp] = want; img.setVisible(!!want); }
+        if (want) { this.show(img, want, `${row}_${col}`); img.y = bob; }
       }
       // held item
       const heldItem = anim === 'sleep' ? undefined : f.w;
@@ -491,7 +541,7 @@ export class WorldScene extends Phaser.Scene {
       if (hk !== a.heldKey) {
         a.heldKey = hk;
         const cnv = heldItem ? art.drawHeldItem(heldItem) : null;
-        if (cnv) { this.tex(hk, () => cnv); a.held.setTexture(hk).setVisible(true); } else a.held.setVisible(false);
+        if (cnv) { this.tex(hk, () => cnv); this.show(a.held, hk).setVisible(true); } else a.held.setVisible(false);
       }
       if (a.held.visible) {
         const swing = anim === 'work' || anim === 'build' ? Math.sin(t / 90) * 0.9 : anim === 'attack' ? Math.sin(t / 60) * 1.1 : 0;
@@ -505,7 +555,7 @@ export class WorldScene extends Phaser.Scene {
       if (shk !== a.shieldKey) {
         a.shieldKey = shk;
         const cnv = shk ? art.drawHeldItem(f.sh!) : null;
-        if (cnv) { this.tex(shk, () => cnv); a.shield.setTexture(shk).setVisible(true); } else a.shield.setVisible(false);
+        if (cnv) { this.tex(shk, () => cnv); this.show(a.shield, shk).setVisible(true); } else a.shield.setVisible(false);
       }
       if (a.shield.visible) {
         const side = f.f === 1 ? -1 : 1;
@@ -554,9 +604,11 @@ export class WorldScene extends Phaser.Scene {
       a.label.setScale(1 / zoom * 1.6).setPosition(0, -25 - lift);
       a.status.setScale(1 / zoom * 1.6).setPosition(0, a.label.visible ? -25 - lift - 12 / zoom * 1.6 : -25 - lift);
       if (summary && a.label.text !== summary.name) a.label.setText(summary.name);
-      a.label.setColor(sel ? '#ffe08a' : '#ffffff');
+      const lc = sel ? '#ffe08a' : '#ffffff';
+      if (a.label.style.color !== lc) a.label.setColor(lc); // setColor redraws and re-uploads the text: only when it changes
       a.c.setPosition(Math.round(a.x * 2) / 2, Math.round(a.y * 2) / 2);
-      a.c.setDepth(a.y + (anim === 'sleep' ? -6 : 0));
+      const d = a.y + (anim === 'sleep' ? -6 : 0);
+      if (a.c.depth !== d) a.c.setDepth(d); // any depth change re-sorts the whole scene
     }
     for (const [id, a] of this.agentSprites) if (!seen.has(id)) { a.c.destroy(); this.agentSprites.delete(id); }
     // selection ring for followed agent drawn via marker; nothing else
@@ -572,14 +624,15 @@ export class WorldScene extends Phaser.Scene {
       seen.add(an.id);
       let r = this.animalSprites.get(an.id);
       const key = this.sheet(`animal_${an.k}`, () => art.drawAnimalSheet(an.k), ANIMAL_FRAME, ANIMAL_FRAME, ANIMAL_COLS, 4);
-      if (!r) { r = { img: this.add.image(an.x * TILE, an.y * TILE, key, '0_0').setOrigin(0.5, 0.85), x: an.x * TILE, y: an.y * TILE, hist: [] }; this.animalSprites.set(an.id, r); }
+      if (!r) { r = { img: this.img(an.x * TILE, an.y * TILE, key, '0_0').setOrigin(0.5, 0.85), x: an.x * TILE, y: an.y * TILE, hist: [] }; this.animalSprites.set(an.id, r); }
       if (fresh || !r.hist.length) pushSample(r.hist, s.frame.tick, an.x * TILE, an.y * TILE);
       const px = r.x, py = r.y;
       const pos = sampleAt(r.hist, this.renderTick);
       r.x = pos.x; r.y = pos.y;
       const moving = Math.hypot(r.x - px, r.y - py) > 0.02 || an.a === 'walk';
       const col = an.a === 'attack' ? 3 : moving ? 1 + (Math.floor(this.animClock / 150) % 2) : 0;
-      r.img.setFrame(`${an.f}_${col}`).setPosition(r.x, r.y).setDepth(r.y);
+      this.show(r.img, key, `${an.f}_${col}`).setPosition(r.x, r.y);
+      if (r.img.depth !== r.y) r.img.setDepth(r.y);
     }
     for (const [id, r] of this.animalSprites) if (!seen.has(id)) { r.img.destroy(); this.animalSprites.delete(id); }
   }
@@ -843,7 +896,7 @@ export class WorldScene extends Phaser.Scene {
           if (t === T.WATER || t === T.DEEP_WATER || t === T.SHALLOW) { g.setPosition(x * TILE + 4 + Math.random() * 8, y * TILE + 4 + Math.random() * 8).setVisible(true); break; }
         }
       }
-      g.setTexture('glint' + ((frame + i) % 4));
+      this.show(g, 'glint' + ((frame + i) % 4));
       g.setAlpha(Math.sin((life / 2.4) * Math.PI) * 0.85);
     }
   }
