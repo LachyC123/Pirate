@@ -19,23 +19,23 @@ export const LEATHER: Ramp3 = { hi: '#c08a5a', base: '#9a643c', sh: '#6e4428', d
 export const BLADE: Ramp3 = { hi: '#f0f4f6', base: '#b8c2ca', sh: '#7e8a96', deep: '#525c68' };
 export const DARKMETAL: Ramp3 = { hi: '#7a828c', base: '#4e545c', sh: '#363a40', deep: '#22252a' };
 
-const BONE: Ramp3 = { hi: '#fbf4e2', base: '#e0d3b0', sh: '#ad9e7a', deep: '#75674c' };
-const FLINT: Ramp3 = { hi: '#b2aa9c', base: '#857d70', sh: '#5f584f', deep: '#3e3a35' };
-const CORD = '#c9ad78';
-const CORD_SH = '#8a7048';
-const SCRAPM: Ramp3 = { hi: '#b4afa4', base: '#87827a', sh: '#605b55', deep: '#403d39' };
-const TAPE: Ramp3 = { hi: '#d4d8d8', base: '#a6aaac', sh: '#7a7e84', deep: '#55585e' };
-const BLACKTAPE = '#2c2a2c';
-const STEEL: Ramp3 = { hi: '#f2f6fa', base: '#b2bfcc', sh: '#76838f', deep: '#4b5560' };
-const BLUED: Ramp3 = { hi: '#8c98aa', base: '#5a6578', sh: '#3c4556', deep: '#262d3a' };
-const WALNUT: Ramp3 = { hi: '#c4884e', base: '#955d31', sh: '#6a3f1f', deep: '#442713' };
-const GUNMETAL: Ramp3 = { hi: '#8a929c', base: '#535961', sh: '#383c43', deep: '#22252a' };
-const POLY: Ramp3 = { hi: '#646872', base: '#3c3f46', sh: '#2a2c31', deep: '#18191c' };
-const OLIVE: Ramp3 = { hi: '#8e9862', base: '#666e42', sh: '#484f2e', deep: '#2f341d' };
-const HQ: Ramp3 = { hi: '#f4fcff', base: '#aed4ea', sh: '#6c9cbc', deep: '#3f6486' };
-const GLASS = '#6fd6f0';
-const BRASS: Ramp3 = GOLD;
-const COPPER = '#c86a3a';
+export const BONE: Ramp3 = { hi: '#fbf4e2', base: '#e0d3b0', sh: '#ad9e7a', deep: '#75674c' };
+export const FLINT: Ramp3 = { hi: '#b2aa9c', base: '#857d70', sh: '#5f584f', deep: '#3e3a35' };
+export const CORD = '#c9ad78';
+export const CORD_SH = '#8a7048';
+export const SCRAPM: Ramp3 = { hi: '#b4afa4', base: '#87827a', sh: '#605b55', deep: '#403d39' };
+export const TAPE: Ramp3 = { hi: '#d4d8d8', base: '#a6aaac', sh: '#7a7e84', deep: '#55585e' };
+export const BLACKTAPE = '#2c2a2c';
+export const STEEL: Ramp3 = { hi: '#f2f6fa', base: '#b2bfcc', sh: '#76838f', deep: '#4b5560' };
+export const BLUED: Ramp3 = { hi: '#8c98aa', base: '#5a6578', sh: '#3c4556', deep: '#262d3a' };
+export const WALNUT: Ramp3 = { hi: '#c4884e', base: '#955d31', sh: '#6a3f1f', deep: '#442713' };
+export const GUNMETAL: Ramp3 = { hi: '#8a929c', base: '#535961', sh: '#383c43', deep: '#22252a' };
+export const POLY: Ramp3 = { hi: '#646872', base: '#3c3f46', sh: '#2a2c31', deep: '#18191c' };
+export const OLIVE: Ramp3 = { hi: '#8e9862', base: '#666e42', sh: '#484f2e', deep: '#2f341d' };
+export const HQ: Ramp3 = { hi: '#f4fcff', base: '#aed4ea', sh: '#6c9cbc', deep: '#3f6486' };
+export const GLASS = '#6fd6f0';
+export const BRASS: Ramp3 = GOLD;
+export const COPPER = '#c86a3a';
 
 /** 2-px thick diagonal going up-right from (x,y), `n` steps. Lit on the upper-left side. */
 export function shaft(s: Spr, x: number, y: number, n: number, R: Ramp3) {
@@ -47,14 +47,14 @@ export function shaft(s: Spr, x: number, y: number, n: number, R: Ramp3) {
 }
 
 /** Horizontal block lit on top, shaded on the bottom row. */
-function blk(s: Spr, x: number, y: number, w: number, h: number, R: Ramp3) {
+export function blk(s: Spr, x: number, y: number, w: number, h: number, R: Ramp3) {
   s.r(x, y, w, h, R.base);
   s.hl(x, x + w - 1, y, R.hi);
   if (h > 1) s.hl(x, x + w - 1, y + h - 1, R.sh);
 }
 
 /** Rough lump (rocks, ore, charcoal) with top-left light. */
-function lump(s: Spr, cx: number, cy: number, rx: number, ry: number, R: Ramp3, seed = 0) {
+export function lump(s: Spr, cx: number, cy: number, rx: number, ry: number, R: Ramp3, seed = 0) {
   for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++) for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
     const dx = (x - cx) / (rx + 0.35), dy = (y - cy) / (ry + 0.35);
     const k = ((x * 7 + y * 13 + seed * 5) % 5) * 0.03;
@@ -503,7 +503,7 @@ function oreLump(s: Spr, R: Ramp3, seed: number) {
 }
 
 /** Small torso piece shape (armour icons). */
-function vest(s: Spr, paint: (x: number, y: number, edge: boolean) => string | null) {
+export function vest(s: Spr, paint: (x: number, y: number, edge: boolean) => string | null) {
   for (let y = 2; y < 15; y++) for (let x = 1; x < 15; x++) {
     let inside = false;
     if (y >= 3 && y <= 13 && ((x >= 3 && x <= 5) || (x >= 10 && x <= 12))) inside = true; // shoulders + sides
@@ -516,7 +516,7 @@ function vest(s: Spr, paint: (x: number, y: number, edge: boolean) => string | n
   }
 }
 
-function helmetDome(s: Spr, R: Ramp3, top: number, rim: number) {
+export function helmetDome(s: Spr, R: Ramp3, top: number, rim: number) {
   for (let y = top; y <= rim; y++) {
     const t = (y - top) / Math.max(1, rim - top);
     const half = Math.min(6, 2.6 + Math.sqrt(t) * 4.2);
