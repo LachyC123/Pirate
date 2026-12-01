@@ -140,11 +140,23 @@ export class WorldScene extends Phaser.Scene {
   private setupInput() {
     const cam = this.cameras.main;
     this.input.addPointer(1); // second finger for pinch-zoom
-    let pinch: { d: number; zoom: number; mx: number; my: number } | null = null;
+    // Screen -> world maths done directly: Phaser only refreshes the camera matrix when it renders,
+    // so getWorldPoint() right after setZoom() returns stale values and the zoom drifts.
+    const worldAt = (sx: number, sy: number, zoom = cam.zoom) => ({ x: cam.scrollX + cam.width / 2 + (sx - cam.width / 2) / zoom, y: cam.scrollY + cam.height / 2 + (sy - cam.height / 2) / zoom });
+    /** Zoom to `zoom` keeping world point (wx, wy) under screen point (sx, sy). */
+    const zoomAround = (zoom: number, wx: number, wy: number, sx: number, sy: number) => {
+      const z = Phaser.Math.Clamp(zoom, 0.35, 6);
+      cam.setZoom(z);
+      cam.setScroll(wx - cam.width / 2 - (sx - cam.width / 2) / z, wy - cam.height / 2 - (sy - cam.height / 2) / z);
+    };
+    let pinch: { d: number; zoom: number; wx: number; wy: number } | null = null;
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       const p1 = this.input.pointer1, p2 = this.input.pointer2;
       if (p1.isDown && p2.isDown) {
-        pinch = { d: Math.max(10, Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y)), zoom: cam.zoom, mx: (p1.x + p2.x) / 2, my: (p1.y + p2.y) / 2 };
+        const w = worldAt((p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+        pinch = { d: Math.max(10, Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y)), zoom: cam.zoom, wx: w.x, wy: w.y };
+        this.focusTarget = null;
+        store.set({ follow: false });
         this.drag = null;
         return;
       }
@@ -153,12 +165,10 @@ export class WorldScene extends Phaser.Scene {
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       const p1 = this.input.pointer1, p2 = this.input.pointer2;
       if (pinch && p1.isDown && p2.isDown) {
+        // the spot that was between your fingers stays between your fingers (zoom and two-finger pan)
         const d = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
-        const before = cam.getWorldPoint(pinch.mx, pinch.my);
-        cam.setZoom(Phaser.Math.Clamp(pinch.zoom * (d / pinch.d), 0.35, 6));
-        const after = cam.getWorldPoint(pinch.mx, pinch.my);
-        cam.scrollX += before.x - after.x; cam.scrollY += before.y - after.y;
-        store.set({ follow: false });
+        zoomAround(pinch.zoom * (d / pinch.d), pinch.wx, pinch.wy, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+        directorHold.until = performance.now() + 20000;
         return;
       }
       if (!this.drag || !p.isDown) { this.hoverAt(p); return; }
@@ -167,17 +177,21 @@ export class WorldScene extends Phaser.Scene {
       if (this.drag.moved) cam.setScroll(this.drag.sx - dx / cam.zoom, this.drag.sy - dy / cam.zoom);
     });
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
-      if (pinch) { if (!this.input.pointer1.isDown && !this.input.pointer2.isDown) pinch = null; this.drag = null; return; }
+      if (pinch) {
+        pinch = null;
+        // one finger still down: carry on panning with it rather than freezing (never treated as a tap)
+        const rest = [this.input.pointer1, this.input.pointer2].find((q) => q.isDown && q !== p);
+        this.drag = rest ? { x: rest.x, y: rest.y, sx: cam.scrollX, sy: cam.scrollY, moved: true } : null;
+        return;
+      }
       if (this.drag && !this.drag.moved) this.pick(p.worldX, p.worldY, p.event instanceof MouseEvent && p.event.detail >= 2);
       this.drag = null;
     });
     this.input.on('gameout', () => { if (store.get().hover) store.set({ hover: null }); });
     this.input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
-      const before = cam.getWorldPoint(p.x, p.y);
-      const z = Phaser.Math.Clamp(cam.zoom * (dy > 0 ? 0.87 : 1.15), 0.35, 6);
-      cam.setZoom(z);
-      const after = cam.getWorldPoint(p.x, p.y);
-      cam.scrollX += before.x - after.x; cam.scrollY += before.y - after.y;
+      const w = worldAt(p.x, p.y);
+      this.focusTarget = null;
+      zoomAround(cam.zoom * (dy > 0 ? 0.87 : 1.15), w.x, w.y, p.x, p.y);
     });
     const keys = this.input.keyboard?.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,F,ESC') as Record<string, Phaser.Input.Keyboard.Key> | undefined;
     if (keys) {
