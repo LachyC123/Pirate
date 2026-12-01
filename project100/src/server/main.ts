@@ -18,14 +18,22 @@ import { scrubSecrets } from './ai/providers/base';
 import { priceFor } from './ai/pricing';
 import * as V from './views';
 import { exportCsv, exportJson } from './analytics/export';
-import { itemValue } from '../shared/catalog';
+import { itemValue, timeOfDay } from '../shared/catalog';
+import { installAuth, isAuthed, passwordEnabled, cloudMode } from './auth';
 
-const PORT = Number(process.env.P100_PORT ?? 8100);
+const PORT = Number(process.env.P100_PORT ?? process.env.PORT ?? 8100);
 let HOST = process.env.P100_HOST ?? '127.0.0.1';
 const VERSION = '1.3.0';
 
 let current: Experiment | null = null;
 const clients = new Set<WebSocket>();
+/** Whether each open page is currently visible (phones report hidden tabs and locked screens). */
+const visibleClients = new WeakMap<WebSocket, boolean>();
+
+if (cloudMode() && !passwordEnabled()) {
+  console.error('\n  P100_CLOUD=1 requires P100_PASSWORD to be set: refusing to start an unprotected server.\n');
+  process.exit(1);
+}
 
 function broadcast(msg: ServerMessage) {
   if (!clients.size) return;
@@ -58,6 +66,8 @@ function startExperiment(id: string, config: ExperimentConfig, restore?: { state
 }
 
 const app = express();
+app.set('trust proxy', cloudMode());
+installAuth(app, () => express.urlencoded({ extended: false, limit: '4kb' }));
 app.use(express.json({ limit: '2mb' }));
 const api = express.Router();
 const wrap = (fn: (req: express.Request, res: express.Response) => any) => async (req: express.Request, res: express.Response) => {
@@ -81,9 +91,14 @@ api.post('/providers/test', wrap(async (req) => {
     return { ok: false, latencyMs: Date.now() - t0, error: scrubSecrets(String(e?.message ?? e)) };
   }
 }));
-/** Settings that touch secrets or the network may only be changed from this computer itself. */
+/**
+ * Settings that touch secrets or the network may only be changed by the owner: from this computer
+ * itself, or — when a password is set — by anyone signed in with it. In cloud mode loopback is not
+ * trusted, because a hosting proxy may connect from 127.0.0.1.
+ */
 const isLocal = (req: express.Request) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
-const needLocal = (req: express.Request) => { if (!isLocal(req)) throw new Error('For safety, keys and network settings can only be changed on the computer running Project 100.'); };
+const isAdmin = (req: express.Request) => passwordEnabled() ? isAuthed(req) : !cloudMode() && isLocal(req);
+const needLocal = (req: express.Request) => { if (!isAdmin(req)) throw new Error('For safety, keys and network settings can only be changed on the computer running Project 100 (or after signing in, when a password is set).'); };
 
 function lanUrls(): string[] {
   const out: string[] = [];
@@ -94,7 +109,8 @@ function lanUrls(): string[] {
 }
 
 api.get('/system', wrap((req) => ({
-  version: VERSION, packaged: IS_SEA, dataDir: APP_HOME, canAdmin: isLocal(req),
+  version: VERSION, packaged: IS_SEA, dataDir: APP_HOME, canAdmin: isAdmin(req), cloud: cloudMode(), passwordSet: passwordEnabled(),
+  watchOnly: watchOnly(), watchers: watcherCount(),
   allowLan: HOST === '0.0.0.0', lanUrls: HOST === '0.0.0.0' ? lanUrls() : [], port: PORT,
 })));
 
@@ -115,8 +131,26 @@ api.post('/settings/provider', wrap((req) => {
   return describeProviders();
 }));
 
+api.post('/settings/watch', wrap((req) => {
+  needLocal(req);
+  const on = !!req.body?.watchOnly;
+  saveSettings({ P100_WATCH_ONLY: on ? '1' : '0' });
+  if (!on && current && current.pausedReason === UNWATCHED) current.resume();
+  return { watchOnly: on };
+}));
+
+api.post('/settings/password', wrap((req) => {
+  needLocal(req);
+  const pw = String(req.body?.password ?? '');
+  if (pw && pw.length < 8) throw new Error('Use at least 8 characters.');
+  if (!pw && cloudMode()) throw new Error('A cloud server must keep a password.');
+  saveSettings({ P100_PASSWORD: pw || null });
+  return { passwordSet: !!pw };
+}));
+
 api.post('/settings/network', wrap((req) => {
   needLocal(req);
+  if (cloudMode()) throw new Error('On a cloud server the network is managed by the host.');
   const allow = !!req.body?.allowLan;
   saveSettings({ P100_HOST: allow ? '0.0.0.0' : '127.0.0.1' });
   HOST = allow ? '0.0.0.0' : '127.0.0.1';
@@ -277,12 +311,68 @@ serveUi(app, express.static);
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  if (!isAuthed(req)) { ws.close(4401, 'Sign in required'); return; }
   clients.add(ws);
+  visibleClients.set(ws, true);
   sendInitial(ws);
-  ws.on('close', () => clients.delete(ws));
-  ws.on('error', () => clients.delete(ws));
+  ws.on('message', (raw) => {
+    try {
+      const m = JSON.parse(String(raw));
+      if (m?.t === 'visibility') { visibleClients.set(ws, !!m.visible); checkWatchers(); }
+    } catch { /* ignore malformed */ }
+  });
+  ws.on('close', () => { clients.delete(ws); checkWatchers(); });
+  ws.on('error', () => { clients.delete(ws); checkWatchers(); });
+  checkWatchers();
 });
+
+// ------------------------------------------------------------------ run only while watched
+const UNWATCHED = 'Paused: nobody is watching. It resumes by itself when someone opens the page.';
+function watchOnly() { return process.env.P100_WATCH_ONLY === '1'; }
+function watcherCount() { let n = 0; for (const c of clients) if (c.readyState === WebSocket.OPEN && visibleClients.get(c)) n++; return n; }
+let unwatchedSince: number | null = null;
+function checkWatchers() {
+  if (!watchOnly() || !current || current.sim.ended) { unwatchedSince = null; return; }
+  const n = watcherCount();
+  if (n > 0) {
+    unwatchedSince = null;
+    if (!current.running && current.pausedReason === UNWATCHED) {
+      current.resume();
+      console.log(`  [watch] a viewer is back: resumed at ${timeOfDay(current.sim.tick).label}`);
+      broadcast({ t: 'stats', stats: current.stats() });
+    }
+    return;
+  }
+  if (!current.running) return;
+  unwatchedSince ??= Date.now();
+}
+setInterval(() => {
+  checkWatchers();
+  // a short grace period covers page reloads and brief network drops
+  if (current && unwatchedSince !== null && current.running && Date.now() - unwatchedSince > 6000) {
+    current.pause(UNWATCHED);
+    unwatchedSince = null;
+    try { current.autoSave(`Saved when the last viewer left (${timeOfDay(current.sim.tick).label})`); } catch (e) { console.error('Save on pause failed', e); }
+    console.log(`  [watch] nobody is watching: paused and saved at ${timeOfDay(current.sim.tick).label}`);
+  }
+}, 2000).unref();
+
+/** Reopens the most recent unfinished experiment, paused, so a restart never loses your place. */
+function reopenLast() {
+  if (process.env.P100_RESUME_LAST === '0' || current) return;
+  try {
+    const last = listExperiments().find((e) => !e.ended && e.snapshots > 0);
+    if (!last) return;
+    const db = new ExperimentDB(path.join(EXPERIMENTS_DIR, last.id));
+    const snap = db.loadSnapshot();
+    db.close();
+    if (!snap) return;
+    startExperiment(last.id, loadConfig(last.id), { state: snap.state, tick: snap.tick });
+    current!.pause(watchOnly() ? UNWATCHED : 'Reopened after the server restarted. Press Resume to continue.');
+    console.log(`  Reopened "${last.name}" at ${timeOfDay(snap.tick).label} (paused).`);
+  } catch (e) { console.error('Could not reopen the last experiment:', e); }
+}
 
 server.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code === 'EADDRINUSE') {
@@ -306,6 +396,9 @@ server.on('listening', () => {
   console.log(`  AI providers with keys: ${configured.length ? configured.join(', ') : 'none yet (add keys on the setup screen)'}`);
   console.log(`  Data folder: ${APP_HOME}`);
   console.log(`  Keep this window open while experiments run. Closing it saves and stops the simulation.\n`);
+  if (passwordEnabled()) console.log('  Password protection: on');
+  if (watchOnly()) console.log('  Runs only while someone is watching: on');
+  reopenLast();
   if (IS_SEA || process.env.P100_OPEN === '1') openBrowser(url);
 });
 server.listen(PORT, HOST);

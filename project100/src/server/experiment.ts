@@ -181,6 +181,11 @@ export class Experiment {
     };
   }
 
+  /** An automatic snapshot (only the most recent 12 are kept). */
+  autoSave(label: string): number {
+    return this.db.saveSnapshot(this.sim.tick, label, 'auto', this.saveState());
+  }
+
   manualSave(label: string): number {
     return this.db.saveSnapshot(this.sim.tick, label || `Manual save ${timeOfDay(this.sim.tick).label}`, 'manual', this.saveState());
   }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../net';
 
 export interface ProviderInfo { id: string; label: string; configured: boolean; models: string[]; keyHint: string | null }
-interface SystemInfo { version: string; packaged: boolean; dataDir: string; canAdmin: boolean; allowLan: boolean; lanUrls: string[]; port: number }
+interface SystemInfo { version: string; packaged: boolean; dataDir: string; canAdmin: boolean; allowLan: boolean; lanUrls: string[]; port: number; cloud?: boolean; passwordSet?: boolean; watchOnly?: boolean; watchers?: number }
 
 const WHERE: Record<string, { url: string; hint: string }> = {
   anthropic: { url: 'https://console.anthropic.com/settings/keys', hint: 'starts with sk-ant-' },
@@ -73,7 +73,21 @@ export function PhoneAccess() {
     try { await api('/settings/network', { body: { allowLan: !sys.allowLan } }); } catch { /* reconnecting */ }
     setTimeout(() => { load().finally(() => setBusy(false)); }, 1200);
   };
+  const setWatch = async (on: boolean) => { await api('/settings/watch', { body: { watchOnly: on } }); load(); };
+  const watchBox = (
+    <div className="box">
+      <h2>Only run while someone is watching</h2>
+      <div className="row">
+        <button className={`btn ${sys.watchOnly ? 'active' : ''}`} disabled={!sys.canAdmin} onClick={() => setWatch(!sys.watchOnly)} aria-pressed={!!sys.watchOnly}>{sys.watchOnly ? '✓ On' : 'Off'}</button>
+        <span className="muted">{sys.watchOnly ? `The world pauses and saves a few seconds after the last viewer closes or hides the page, and resumes when someone opens it. Watching now: ${sys.watchers ?? 0}.` : 'The world keeps running when nobody has the page open.'}</span>
+      </div>
+      <div className="dim" style={{ fontSize: 12, marginTop: 8 }}>No time passes and nothing is spent while paused. Useful on a cloud server or when you mostly watch on your phone.{sys.passwordSet ? ' Password protection is on (sign out at /logout).' : ''}</div>
+    </div>
+  );
+  if (sys.cloud) return watchBox;
   return (
+    <>
+    {watchBox}
     <div className="box">
       <h2>Watch on your phone</h2>
       {sys.canAdmin ? (
@@ -85,5 +99,6 @@ export function PhoneAccess() {
       ) : <div className="muted">You are watching from another device. Network settings can only be changed on the computer running Project 100.</div>}
       <div className="dim" style={{ fontSize: 12, marginTop: 8 }}>There is no password: anyone on the same network who knows the address can watch and use the controls (but cannot see or change API keys). Windows may ask whether to allow access through the firewall — choose “Private networks”. Turn this off on public Wi-Fi.</div>
     </div>
+    </>
   );
 }

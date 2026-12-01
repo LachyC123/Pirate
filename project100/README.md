@@ -30,6 +30,10 @@ Settings, keys and experiments are stored in `%LOCALAPPDATA%\Project100` (shown 
 
 On the setup or Experiments page, click **Allow phones on my Wi-Fi to watch**, then open the address it shows on your phone (same Wi-Fi). The interface switches to a phone layout: full-screen map, pinch to zoom, tap a survivor, and People / Events / Groups / Layers tabs. Windows may ask about the firewall: allow **Private networks**. There is no password, so turn it off on public Wi-Fi; keys can never be viewed or changed from another device.
 
+### Run it in the cloud and watch from your phone
+
+Host it on a small cloud server (Render, Railway or any Docker host) with a password. It only runs while someone has the page open, saves when the last viewer leaves, and continues where you left off. Step-by-step guide: [docs/CLOUD.md](docs/CLOUD.md).
+
 ### From source (any OS)
 
 Requires [Node.js](https://nodejs.org/) **22.13 or newer**.
@@ -106,6 +110,7 @@ Standard civilization · Extreme scarcity · **Wasteland (Rust-like: seasons, su
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): systems, data flow, persistence, scheduling
+- [docs/CLOUD.md](docs/CLOUD.md): hosting on a cloud server with a password, run-only-while-watched and automatic resume
 - [docs/ITEMS.md](docs/ITEMS.md): every item, weapon, armour, tool and recipe, the resource chain and the four technology tiers
 - [docs/DECISION_SCHEMA.md](docs/DECISION_SCHEMA.md): the structured decision every mind returns, and every action
 - [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md): configuration reference, presets, running comparable experiments

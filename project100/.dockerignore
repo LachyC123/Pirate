@@ -1,0 +1,8 @@
+node_modules
+dist
+dist-app
+build
+data
+.env
+*.log
+docs/screens
