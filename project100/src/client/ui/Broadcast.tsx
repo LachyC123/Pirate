@@ -50,32 +50,47 @@ const WEIGHT: Record<string, number> = {
 export const directorHold = { until: 0 };
 
 /** Auto-director: every few seconds, cuts to the most interesting thing happening. */
+/**
+ * Auto-director: holds each shot long enough to follow what is happening. A shot lasts at least
+ * 20 s, stays with an ongoing fight or conversation for up to a minute, and is only cut short
+ * (after 12 s) for something major elsewhere. Events near the current subject need no cut.
+ */
 export function useDirector() {
   const on = useStore((s) => s.director);
-  const lastCut = useRef({ at: 0, eventId: 0, agent: '' });
+  const shot = useRef({ at: 0, eventId: 0, agent: '' });
   useEffect(() => {
     if (!on) return;
+    const MIN_SHOT = 20000, MAX_SHOT = 60000, INTERRUPT_AFTER = 12000;
     const tick = () => {
       const now = performance.now();
-      if (now < directorHold.until || now - lastCut.current.at < 7000) return;
+      if (now < directorHold.until) return;
       const s = store.get();
       if (!s.stats || s.replay?.active) return;
-      const recent = s.events.filter((e) => e.id > lastCut.current.eventId && e.x !== undefined && s.stats!.tick - e.tick < 240);
+      const age = now - shot.current.at;
+      if (shot.current.at && age < INTERRUPT_AFTER) return;
+      const subject = shot.current.agent ? s.agentMap.get(shot.current.agent) : undefined;
+      const subjectPos = subject ? s.frame?.agents.find((f) => f.id === subject.id) : undefined;
+      const recent = s.events.filter((e) => e.id > shot.current.eventId && e.x !== undefined && s.stats!.tick - e.tick < 180);
       let best: WorldEventView | null = null, bv = 0;
       for (const e of recent) { const v = (WEIGHT[e.type] ?? 0) + e.importance * 0.3; if (v > bv) { bv = v; best = e; } }
-      if (best && bv >= 4) {
-        const actor = best.actors.find((a) => s.agentMap.get(a)?.alive);
-        lastCut.current = { at: now, eventId: best.id, agent: actor ?? '' };
-        store.set({ focusTile: { x: best.x!, y: best.y!, at: now }, selected: actor ?? null, follow: !!actor });
+      // something worth seeing right where we already are: keep the shot
+      if (best && subjectPos && Math.hypot(best.x! - subjectPos.x, best.y! - subjectPos.y) < 14) { shot.current.eventId = best.id; best = null; }
+      const busy = !!subject?.alive && (subject.fighting || subject.talking);
+      const shotDone = !shot.current.at || (age >= MIN_SHOT && !(busy && age < MAX_SHOT)) || !subject?.alive;
+      const cutTo = (agent: string | undefined, focus?: { x: number; y: number }, eventId?: number) => {
+        shot.current = { at: now, eventId: eventId ?? shot.current.eventId, agent: agent ?? '' };
+        store.set({ ...(focus ? { focusTile: { ...focus, at: now } } : {}), selected: agent ?? null, follow: !!agent });
+      };
+      if (best && (bv >= 9 || (shotDone && bv >= 4))) {
+        cutTo(best.actors.find((a) => s.agentMap.get(a)?.alive), { x: best.x!, y: best.y! }, best.id);
         return;
       }
+      if (!shotDone) return;
       // nothing dramatic: follow someone doing something social or risky
-      const alive = s.agents.filter((a) => a.alive && a.id !== lastCut.current.agent);
-      const pool = alive.filter((a) => a.fighting).length ? alive.filter((a) => a.fighting) : alive.filter((a) => a.talking || a.building).length ? alive.filter((a) => a.talking || a.building) : alive;
+      const alive = s.agents.filter((a) => a.alive && a.id !== shot.current.agent);
+      const pool = alive.filter((a) => a.fighting).length ? alive.filter((a) => a.fighting) : alive.filter((a) => a.talking).length ? alive.filter((a) => a.talking) : alive.filter((a) => a.building).length ? alive.filter((a) => a.building) : alive;
       if (!pool.length) return;
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      lastCut.current = { ...lastCut.current, at: now, agent: pick.id };
-      store.set({ selected: pick.id, follow: true });
+      cutTo(pool[Math.floor(Math.random() * pool.length)].id);
     };
     tick();
     const t = setInterval(tick, 1000);

@@ -28,8 +28,9 @@ interface AgentSprite {
   label: Phaser.GameObjects.Text;
   status: Phaser.GameObjects.Text;
   x: number; y: number; tx: number; ty: number;
-  /** where the last glide started, and when */
-  fx: number; fy: number; t0: number;
+  /** recent server positions (world tick, pixels) for smooth playback */
+  hist: Sample[];
+  px: number; py: number;
   frame: AgentFrame;
   heldKey: string;
   markerKey: string;
@@ -42,11 +43,43 @@ export class WorldScene extends Phaser.Scene {
   private containerSprites = new Map<string, Phaser.GameObjects.Image>();
   private corpseSprites = new Map<string, Phaser.GameObjects.Image>();
   private agentSprites = new Map<string, AgentSprite>();
-  private animalSprites = new Map<string, { img: Phaser.GameObjects.Image; x: number; y: number; fx: number; fy: number; tx: number; ty: number; t0: number }>();
-  private lastFrameAt = 0;
-  private lastFrameTick = -1;
-  private lastAnimalTick = -1;
-  private frameGap = 200;
+  private animalSprites = new Map<string, { img: Phaser.GameObjects.Image; x: number; y: number; hist: Sample[] }>();
+  // playback clock in world ticks: runs ~1/3 s behind the newest snapshot and interpolates between
+  // snapshots, so late or bunched-up network updates never show as jumps (entity interpolation)
+  private latestTick = -1;
+  private latestAt = 0;
+  private tickRate = 0.004; // world ticks per ms (4/s at 1x)
+  private renderTick = -1;
+  private animalTick = -1;
+  /** recent gaps between snapshots (ms): the playback delay grows when the network is uneven */
+  private gaps: number[] = [];
+  private delayMs = 330;
+
+  /** Advances the playback clock; returns true when this frame carries a newer world step. */
+  private advanceClock(frame: { tick: number; at: number }, dt: number): boolean {
+    let fresh = false;
+    if (frame.tick !== this.latestTick) {
+      fresh = true;
+      if (this.latestTick >= 0 && frame.tick > this.latestTick) {
+        const gap = Math.max(1, frame.at - this.latestAt);
+        const r = (frame.tick - this.latestTick) / gap;
+        this.tickRate = this.tickRate * 0.8 + Math.min(r, 0.2) * 0.2;
+        this.gaps.push(gap); if (this.gaps.length > 24) this.gaps.shift();
+        const sorted = [...this.gaps].sort((x, y) => x - y);
+        const p90 = sorted[Math.floor(sorted.length * 0.9)] ?? 250;
+        const want = Math.max(330, Math.min(900, p90 * 1.3 + 60));
+        this.delayMs += (want - this.delayMs) * (want > this.delayMs ? 0.5 : 0.05); // grow fast, shrink slowly
+      }
+      if (frame.tick < this.latestTick || this.renderTick < 0 || frame.tick - this.renderTick > 240) this.renderTick = frame.tick;
+      this.latestTick = frame.tick; this.latestAt = frame.at;
+    }
+    const step = Math.min(dt, 100);
+    const delay = Math.max(1, this.tickRate * this.delayMs);
+    this.renderTick += this.tickRate * step;
+    this.renderTick += (this.latestTick - delay - this.renderTick) * Math.min(1, step / 500);
+    if (this.renderTick > this.latestTick) this.renderTick = this.latestTick;
+    return fresh;
+  }
   private bubbles = new Map<string, Phaser.GameObjects.Text>();
   private overlay!: Phaser.GameObjects.Graphics;
   private overlayTexts: Phaser.GameObjects.Text[] = [];
@@ -238,9 +271,12 @@ export class WorldScene extends Phaser.Scene {
 
   // ------------------------------------------------------------------ main update
 
+  private lastDt = 16;
+
   update(time: number, dt: number) {
     const s = store.get();
     this.animClock = time;
+    this.lastDt = Math.min(dt, 100);
     if (s.worldVersion !== this.versions.world) this.buildWorld();
     if (!s.world) return;
     if (s.nodesVersion !== this.versions.nodes) this.syncNodes();
@@ -405,17 +441,7 @@ export class WorldScene extends Phaser.Scene {
     const frame = s.frame;
     if (!frame) return;
     const seen = new Set<string>();
-    void dt;
-    const now = performance.now();
-    // a new update from the server: glide from where each person is now to their new spot,
-    // at a steady pace that arrives just as the next update is due (no ease-in/ease-out lurching)
-    // only a snapshot from a newer world step means movement; heartbeats repeat the same step
-    const fresh = frame.tick !== this.lastFrameTick;
-    if (fresh) {
-      if (this.lastFrameAt && this.lastFrameTick >= 0) this.frameGap = Math.max(80, Math.min(700, this.frameGap * 0.6 + (frame.at - this.lastFrameAt) * 0.4));
-      this.lastFrameAt = frame.at;
-      this.lastFrameTick = frame.tick;
-    }
+    const fresh = this.advanceClock(frame, dt);
     for (const f of frame.agents) {
       seen.add(f.id);
       let a = this.agentSprites.get(f.id);
@@ -431,15 +457,16 @@ export class WorldScene extends Phaser.Scene {
         const label = this.add.text(0, 0, summary?.name ?? f.id, { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '10px', color: '#ffffff', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
         const status = this.add.text(0, 0, '', { fontFamily: 'Inter, system-ui, sans-serif', fontSize: '11px', color: '#ffe08a', stroke: '#101418', strokeThickness: 3 }).setOrigin(0.5, 1).setResolution(2);
         const c = this.add.container(f.x * TILE, f.y * TILE, [marker, body, armor, helm, shield, held, label, status]);
-        a = { c, body, held, armor, helm, shield, shieldKey: '', armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, fx: f.x * TILE, fy: f.y * TILE, t0: 0, frame: f, heldKey: '', markerKey: '' };
+        a = { c, body, held, armor, helm, shield, shieldKey: '', armorKey: '', helmKey: '', marker, label, status, x: f.x * TILE, y: f.y * TILE, tx: f.x * TILE, ty: f.y * TILE, hist: [], px: f.x * TILE, py: f.y * TILE, frame: f, heldKey: '', markerKey: '' };
         this.agentSprites.set(f.id, a);
       }
       a.frame = f;
-      if (fresh || a.t0 === 0) { a.fx = a.x; a.fy = a.y; a.tx = f.x * TILE; a.ty = f.y * TILE; a.t0 = now; }
-      if (Math.hypot(a.tx - a.x, a.ty - a.y) > TILE * 4) { a.x = a.fx = a.tx; a.y = a.fy = a.ty; }
-      const p = Math.min(1, (now - a.t0) / (this.frameGap * 1.15)); // a touch longer than the gap: never arrive early and pause
-      a.x = a.fx + (a.tx - a.fx) * p; a.y = a.fy + (a.ty - a.fy) * p;
-      const moving = Math.hypot(a.tx - a.x, a.ty - a.y) > 0.6;
+      if (fresh) pushSample(a.hist, frame.tick, f.x * TILE, f.y * TILE);
+      a.tx = f.x * TILE; a.ty = f.y * TILE;
+      a.px = a.x; a.py = a.y;
+      const pos = sampleAt(a.hist, this.renderTick);
+      a.x = pos.x; a.y = pos.y;
+      const moving = Math.hypot(a.x - a.px, a.y - a.py) > 0.004 * dt || Math.hypot(a.tx - a.x, a.ty - a.y) > 2;
       const anim = f.a === 'walk' || (moving && f.a !== 'sleep' && f.a !== 'attack' && f.a !== 'work' && f.a !== 'build') ? 'walk' : f.a;
       const t = this.animClock;
       let col = 0, row = f.f;
@@ -539,20 +566,18 @@ export class WorldScene extends Phaser.Scene {
     const s = store.get();
     if (!s.frame) return;
     const seen = new Set<string>();
-    const now = performance.now();
-    const fresh = s.frame.tick !== this.lastAnimalTick;
-    this.lastAnimalTick = s.frame.tick;
+    const fresh = s.frame.tick !== this.animalTick;
+    this.animalTick = s.frame.tick;
     for (const an of s.frame.animals) {
       seen.add(an.id);
       let r = this.animalSprites.get(an.id);
       const key = this.sheet(`animal_${an.k}`, () => art.drawAnimalSheet(an.k), ANIMAL_FRAME, ANIMAL_FRAME, ANIMAL_COLS, 4);
-      if (!r) { r = { img: this.add.image(an.x * TILE, an.y * TILE, key, '0_0').setOrigin(0.5, 0.85), x: an.x * TILE, y: an.y * TILE, fx: an.x * TILE, fy: an.y * TILE, tx: an.x * TILE, ty: an.y * TILE, t0: now }; this.animalSprites.set(an.id, r); }
-      if (fresh) { r.fx = r.x; r.fy = r.y; r.tx = an.x * TILE; r.ty = an.y * TILE; r.t0 = now; }
-      const tx = r.tx, ty = r.ty;
-      if (Math.hypot(tx - r.x, ty - r.y) > TILE * 4) { r.x = r.fx = tx; r.y = r.fy = ty; }
-      const p = Math.min(1, (now - r.t0) / (this.frameGap * 1.15));
-      r.x = r.fx + (tx - r.fx) * p; r.y = r.fy + (ty - r.fy) * p;
-      const moving = Math.hypot(tx - r.x, ty - r.y) > 0.5 || an.a === 'walk';
+      if (!r) { r = { img: this.add.image(an.x * TILE, an.y * TILE, key, '0_0').setOrigin(0.5, 0.85), x: an.x * TILE, y: an.y * TILE, hist: [] }; this.animalSprites.set(an.id, r); }
+      if (fresh || !r.hist.length) pushSample(r.hist, s.frame.tick, an.x * TILE, an.y * TILE);
+      const px = r.x, py = r.y;
+      const pos = sampleAt(r.hist, this.renderTick);
+      r.x = pos.x; r.y = pos.y;
+      const moving = Math.hypot(r.x - px, r.y - py) > 0.02 || an.a === 'walk';
       const col = an.a === 'attack' ? 3 : moving ? 1 + (Math.floor(this.animClock / 150) % 2) : 0;
       r.img.setFrame(`${an.f}_${col}`).setPosition(r.x, r.y).setDepth(r.y);
     }
@@ -724,7 +749,8 @@ export class WorldScene extends Phaser.Scene {
       if (a) {
         const cam = this.cameras.main;
         const cx = cam.scrollX + cam.width / 2, cy = cam.scrollY + cam.height / 2;
-        cam.setScroll(cam.scrollX + (a.x - cx) * 0.12, cam.scrollY + (a.y - cy) * 0.12);
+        const k = 1 - Math.exp(-this.lastDt / 140); // frame-rate independent smoothing
+        cam.setScroll(cam.scrollX + (a.x - cx) * k, cam.scrollY + (a.y - cy) * k);
       }
     }
   }
@@ -922,4 +948,30 @@ export class WorldScene extends Phaser.Scene {
     }
     void STRUCTURES;
   }
+}
+
+interface Sample { t: number; x: number; y: number }
+
+/** Records a server position; a jump of more than 4 tiles starts a fresh track (no sliding across the map). */
+function pushSample(h: Sample[], t: number, x: number, y: number) {
+  const last = h[h.length - 1];
+  if (last && t <= last.t) { last.x = x; last.y = y; return; }
+  if (last && Math.hypot(x - last.x, y - last.y) > 16 * 4) h.length = 0;
+  h.push({ t, x, y });
+  if (h.length > 10) h.shift();
+}
+
+/** Position at world tick t, interpolated between the samples around it (held at the ends). */
+function sampleAt(h: Sample[], t: number): { x: number; y: number } {
+  if (!h.length) return { x: 0, y: 0 };
+  if (t <= h[0].t) return h[0];
+  for (let i = h.length - 1; i > 0; i--) {
+    const a = h[i - 1], b = h[i];
+    if (t >= a.t) {
+      if (t >= b.t) return b;
+      const p = (t - a.t) / (b.t - a.t);
+      return { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p };
+    }
+  }
+  return h[h.length - 1];
 }
