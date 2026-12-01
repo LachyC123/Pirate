@@ -43,6 +43,8 @@
 - Event feed, searchable history archive by person/faction/category, analytics (model comparison, time series, causes of death, production and consumption, inequality, spend, provider health), JSON/CSV exports.
 - Save (manual, autosave, shutdown), load, snapshots, branches from older snapshots, rerun a seed, end experiment, replay from recorded frames without API calls.
 - Sandbox interventions (shortages, supply caches, disease, earthquakes, storms, wolves, resource removal, arming survivors with salvage or military gear) recorded in history and analytics. Optional synthesised sound.
+- Character sheet for every survivor: vitals, loadout (weapon with live ammo count, body and head armour, shield, pack, attachments), derived protection, warmth, speed, sight and carry weight, an inventory grid by category with item tooltips (what it does, tier, how it is made), and a record of kills, damage, raids, crafting, gathering, treatment, trades and more.
+- Hover card on the map (who, mood, action, vitals, gear), optional health bars over heads, keyboard shortcuts (Space pause, `,` `.` cycle survivors, `H` health bars, `L` labels, `?` help), and view settings: text size, high contrast, colour-blind-friendly colours, reduced motion.
 - Phone layout (full-screen map, pinch zoom, tap to select, bottom tabs and slide-up panels) and a one-click switch to let phones on the same Wi-Fi watch.
 
 **Items, weapons and the resource chain**

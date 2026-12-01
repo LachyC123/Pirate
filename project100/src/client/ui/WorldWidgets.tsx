@@ -7,7 +7,7 @@ import type { AgentFrame } from '../../shared/protocol';
 
 const LABELS: Record<Overlay, string> = {
   territory: 'Territory', population: 'Population', resources: 'Resources', settlements: 'Settlements & places', combat: 'Combat', trade: 'Trade routes',
-  destinations: 'Destinations', deaths: 'Recent deaths', construction: 'Construction', danger: 'Danger', perception: 'Agent perception', labels: 'Name labels',
+  destinations: 'Destinations', deaths: 'Recent deaths', construction: 'Construction', danger: 'Danger', perception: 'Agent perception', labels: 'Name labels', health: 'Health bars',
 };
 
 export function OverlayPanel() {

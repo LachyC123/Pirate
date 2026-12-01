@@ -14,6 +14,8 @@ import { OverlayPanel, Minimap, ReplayBar } from './ui/WorldWidgets';
 import { setSound, soundOn } from './audio';
 import { useIsMobile } from './ui/useMobile';
 import { KillFeed, useDirector } from './ui/Broadcast';
+import { HoverCard } from './ui/HoverCard';
+import { ViewMenuButton, Shortcuts, useViewerKeys } from './ui/ViewSettings';
 import { MobileObserve, MobileTopBar } from './ui/Mobile';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
@@ -57,7 +59,8 @@ function TopBar() {
               {SPEEDS.map((sp) => <button key={sp} className={stats.speed === sp ? 'on' : ''} onClick={() => control('speed', sp)}>{sp < 1 ? `${sp}` : sp}×</button>)}
             </div>
             <DirectorButton />
-            <button className={`btn ${sound ? 'active' : ''}`} title="Synthesised ambience and event cues" onClick={() => { setSound(!sound); setSoundState(!sound); }}>{sound ? '🔊' : '🔈'}</button>
+            <button className={`btn ${sound ? 'active' : ''}`} title="Synthesised ambience and event cues" aria-label={sound ? 'Sound on' : 'Sound off'} onClick={() => { setSound(!sound); setSoundState(!sound); }}>{sound ? '🔊' : '🔈'}</button>
+            <ViewMenuButton />
             <button className="btn" title="Save a named snapshot" onClick={async () => { const r = await control('save'); say(`Saved snapshot #${(r as any).snapshotId}`); }}>💾</button>
           </div>
         </>
@@ -95,8 +98,9 @@ function Observe() {
           {!world && <div className="loading" style={{ position: 'absolute', inset: 0 }}>Generating world…</div>}
           {stats?.pausedReason && <div className="banner">{stats.pausedReason}{stats.pausedReason.includes('Paused automatically') && <> &nbsp;<button className="btn sm" onClick={() => control('retry_providers')}>Retry provider</button> <button className="btn sm" onClick={() => control('fallback', true)}>Enable traditional-AI fallback</button></>}</div>}
           {!stats?.pausedReason && stats && !stats.running && !stats.ended && !replay?.active && <div className="banner info">Paused — press ▶ Resume to let the world run.</div>}
-          <div className="floating world-hint">Drag to pan · scroll to zoom · click a survivor · double-click to follow · <span className="kbd">F</span> follow · <span className="kbd">Esc</span> deselect</div>
+          <div className="floating world-hint">Drag to pan · scroll to zoom · hover or click a survivor · double-click to follow · <span className="kbd">,</span> <span className="kbd">.</span> cycle survivors · <span className="kbd">?</span> shortcuts</div>
           <KillFeed />
+          <HoverCard />
           <OverlayPanel />
           <Minimap />
           <ReplayBar />
@@ -113,8 +117,10 @@ export function App() {
   const exp = useStore((s) => s.experimentId);
   const mobile = useIsMobile();
   useDirector();
+  useViewerKeys();
   return (
     <div className={`app ${mobile ? 'mobile' : ''}`}>
+      <Shortcuts />
       {mobile ? <MobileTopBar /> : <TopBar />}
       {view === 'observe' && exp && (mobile ? <MobileObserve /> : <Observe />)}
       {view === 'observe' && !exp && <div className="loading">Connecting to the simulation server…</div>}

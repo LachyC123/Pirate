@@ -229,7 +229,7 @@ export interface Agent {
   groupId: string | null;
   conversationId: string | null;
 
-  stats: { foodEaten: number; gathered: Record<string, number>; given: number; received: number; damageDealt: number; kills: number; treated: number; built: number; conversations: number; stolen: number; trades?: number; raids?: number; farmed?: number; searched?: number };
+  stats: { foodEaten: number; gathered: Record<string, number>; given: number; received: number; damageDealt: number; kills: number; treated: number; built: number; conversations: number; stolen: number; trades?: number; raids?: number; farmed?: number; searched?: number; crafted?: Record<string, number>; damageTaken?: number };
 }
 
 export interface Message { tick: number; speakerId: string; text: string; addressee: string | null; hearers: string[] }

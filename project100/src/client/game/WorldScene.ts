@@ -153,7 +153,7 @@ export class WorldScene extends Phaser.Scene {
         store.set({ follow: false });
         return;
       }
-      if (!this.drag || !p.isDown) return;
+      if (!this.drag || !p.isDown) { this.hoverAt(p); return; }
       const dx = p.x - this.drag.x, dy = p.y - this.drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) { this.drag.moved = true; store.set({ follow: false }); directorHold.until = performance.now() + 20000; }
       if (this.drag.moved) cam.setScroll(this.drag.sx - dx / cam.zoom, this.drag.sy - dy / cam.zoom);
@@ -163,6 +163,7 @@ export class WorldScene extends Phaser.Scene {
       if (this.drag && !this.drag.moved) this.pick(p.worldX, p.worldY, p.event instanceof MouseEvent && p.event.detail >= 2);
       this.drag = null;
     });
+    this.input.on('gameout', () => { if (store.get().hover) store.set({ hover: null }); });
     this.input.on('wheel', (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
       const before = cam.getWorldPoint(p.x, p.y);
       const z = Phaser.Math.Clamp(cam.zoom * (dy > 0 ? 0.87 : 1.15), 0.35, 6);
@@ -185,6 +186,19 @@ export class WorldScene extends Phaser.Scene {
         if (mx || my) { cam.scrollX += mx; cam.scrollY += my; store.set({ follow: false }); }
       });
     }
+  }
+
+  /** Updates which survivor is under the mouse (for the hover card). Touch screens have no hover. */
+  private hoverAt(p: Phaser.Input.Pointer) {
+    if (this.sys.game.device.input.touch && !(p.event instanceof MouseEvent)) return;
+    let best: string | null = null, bd = 14 / Math.min(1, this.cameras.main.zoom / 2);
+    for (const [id, a] of this.agentSprites) {
+      const d = Math.hypot(a.x - p.worldX, a.y - 10 - p.worldY);
+      if (d < bd) { bd = d; best = id; }
+    }
+    const h = store.get().hover;
+    if (!best) { if (h) store.set({ hover: null }); return; }
+    if (!h || h.id !== best || Math.abs(h.x - p.x) + Math.abs(h.y - p.y) > 6) store.set({ hover: { id: best, x: p.x, y: p.y } });
   }
 
   private pick(wx: number, wy: number, dbl: boolean) {
@@ -425,11 +439,18 @@ export class WorldScene extends Phaser.Scene {
       }
       // group marker + leader crown
       const group = f.g ? s.groupMap.get(f.g) : undefined;
-      const mk = `${group?.color ?? ''}_${f.s && (f.s & FLAG_LEADER) ? 1 : 0}_${s.selected === f.id ? 1 : 0}`;
+      const hb = s.overlays.has('health') && (f.h < 99 || s.selected === f.id) ? Math.round(f.h / 4) : -1;
+      const mk = `${group?.color ?? ''}_${f.s && (f.s & FLAG_LEADER) ? 1 : 0}_${s.selected === f.id ? 1 : 0}_${hb}`;
       if (mk !== a.markerKey) {
         a.markerKey = mk;
         a.marker.clear();
         if (s.selected === f.id) { a.marker.lineStyle(1.5, 0xffe08a, 1).strokeEllipse(0, 0, 18, 8); }
+        if (hb >= 0) {
+          const w = 16, hp = Math.max(0, Math.min(1, f.h / 100));
+          const col = hp > 0.6 ? (document.documentElement.classList.contains('cb') ? 0x4aa3ff : 0x5bd17a) : hp > 0.3 ? 0xf2b84b : (document.documentElement.classList.contains('cb') ? 0xff8c1a : 0xef5b5b);
+          a.marker.fillStyle(0x0b1016, 0.85).fillRect(-w / 2 - 1, -30, w + 2, 4);
+          a.marker.fillStyle(col, 1).fillRect(-w / 2, -29, Math.max(1, Math.round(w * hp)), 2);
+        }
         if (group) {
           const col = Phaser.Display.Color.HexStringToColor(group.color).color;
           a.marker.fillStyle(col, 0.9).fillEllipse(0, 0, 14, 5);
@@ -453,8 +474,9 @@ export class WorldScene extends Phaser.Scene {
       const labels = s.overlays.has('labels');
       const zoom = this.cameras.main.zoom;
       a.label.setVisible(sel || (labels && zoom >= 1.6));
-      a.label.setScale(1 / zoom * 1.6).setPosition(0, -25);
-      a.status.setScale(1 / zoom * 1.6).setPosition(0, a.label.visible ? -25 - 12 / zoom * 1.6 : -25);
+      const lift = a.markerKey.endsWith('_-1') ? 0 : 6; // room for the health bar
+      a.label.setScale(1 / zoom * 1.6).setPosition(0, -25 - lift);
+      a.status.setScale(1 / zoom * 1.6).setPosition(0, a.label.visible ? -25 - lift - 12 / zoom * 1.6 : -25 - lift);
       if (summary && a.label.text !== summary.name) a.label.setText(summary.name);
       a.label.setColor(sel ? '#ffe08a' : '#ffffff');
       a.c.setPosition(Math.round(a.x * 2) / 2, Math.round(a.y * 2) / 2);
@@ -584,7 +606,7 @@ export class WorldScene extends Phaser.Scene {
         this.fxLayer.fillStyle(0xfff3b0, 0.85 * (1 - p)).fillCircle(f.x * TILE, f.y * TILE, r * 0.45);
         this.fxLayer.fillStyle(0xff7a1a, 0.6 * (1 - p)).fillCircle(f.x * TILE, f.y * TILE, r * 0.75);
         this.fxLayer.lineStyle(3, 0x4a4a4a, 0.7 * (1 - p)).strokeCircle(f.x * TILE, f.y * TILE, r);
-        if (age < 40) this.cameras.main.shake(260, 0.006);
+        if (age < 40 && !document.documentElement.classList.contains('reduce-motion')) this.cameras.main.shake(260, 0.006);
       } else if (f.kind === 'death') {
         this.fxLayer.fillStyle(0xdddddd, 0.6 * (1 - p));
         this.fxLayer.fillCircle(f.x * TILE, f.y * TILE - 6 - p * 14, 4 + p * 10);

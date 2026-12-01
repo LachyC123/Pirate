@@ -4,10 +4,12 @@ import { control } from '../net';
 import { PhaserView } from './PhaserView';
 import { AgentList, controllerBadge } from './AgentList';
 import { Inspector } from './Inspector';
+import { ViewMenuButton } from './ViewSettings';
 import { EventFeed } from './EventFeed';
 import { WorldPanel } from './WorldPanel';
 import { OverlayPanel, ReplayBar } from './WorldWidgets';
-import { portraitUrl } from './portrait';
+import { portraitUrl, itemIconUrl } from './portrait';
+import { ITEMS } from '../../shared/catalog';
 import { setSound, soundOn } from '../audio';
 import { KillFeed } from './Broadcast';
 
@@ -50,6 +52,7 @@ export function MobileTopBar() {
             {exp && <button className="btn" onClick={() => { void control('save'); setMenu(false); }}>💾 Save snapshot</button>}
             <button className={`btn ${director ? 'active' : ''}`} onClick={() => { store.set({ director: !director }); setMenu(false); }}>🎬 Auto-director {director ? 'on' : 'off'}</button>
             <button className="btn" onClick={() => { setSound(!sound); setSnd(!sound); }}>{sound ? '🔊 Sound on' : '🔈 Sound off'}</button>
+            <div className="row" style={{ alignItems: 'center' }}><ViewMenuButton /><span className="dim">Text size, contrast, colours, motion</span></div>
           </div>
         </div>
       )}
@@ -63,6 +66,8 @@ type Sheet = null | 'people' | 'events' | 'groups' | 'layers' | 'agent';
 export function MobileObserve() {
   const selected = useStore((s) => s.selected);
   const summary = useStore((s) => (s.selected ? s.agentMap.get(s.selected) : undefined));
+  const sf = useStore((s) => (s.selected ? s.frame?.agents.find((x) => x.id === s.selected) : undefined));
+  const gear = [sf?.w, sf?.ar, sf?.hd].filter(Boolean) as string[];
   const follow = useStore((s) => s.follow);
   const stats = useStore((s) => s.stats);
   const world = useStore((s) => s.world);
@@ -94,10 +99,17 @@ export function MobileObserve() {
               <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><b>{summary.name}</b>{controllerBadge(summary)}{summary.isLeader && '👑'}</div>
               <div className="dim m-ellipsis">{summary.action}</div>
               {summary.thought && <div className="m-ellipsis" style={{ fontStyle: 'italic', color: '#ddd8ff', fontSize: 12 }}>“{summary.thought}”</div>}
+              <div className="m-vitals" aria-label={`Health ${summary.health}, food ${summary.satiety}, water ${summary.hydration}, energy ${summary.energy}`}>
+                {([['❤', summary.health], ['🍖', summary.satiety], ['💧', summary.hydration], ['⚡', summary.energy]] as const).map(([ic, v]) => (
+                  <span key={ic}><span aria-hidden>{ic}</span><em className="trk"><i style={{ width: `${v}%`, background: v < 25 ? 'var(--vital-low, var(--bad))' : v < 50 ? 'var(--vital-mid, var(--warn))' : 'var(--vital-ok, var(--good))' }} /></em></span>
+                ))}
+              </div>
+              {gear.length > 0 && <div className="m-gear">{gear.map((g) => <img key={g} src={itemIconUrl(g)} alt={ITEMS[g]?.name ?? g} />)}<span className="dim">Tap for inventory &amp; stats</span></div>}
             </div>
             <div style={{ display: 'grid', gap: 6 }}>
-              <button className={`btn sm ${follow ? 'active' : ''}`} onClick={(e) => { e.stopPropagation(); store.set({ follow: !follow }); }}>{follow ? '◉' : '○'}</button>
-              <button className="btn sm" onClick={(e) => { e.stopPropagation(); store.set({ selected: null, follow: false }); }}>✕</button>
+              <button className="btn sm" aria-label="Details" onClick={(e) => { e.stopPropagation(); setSheet('agent'); }}>ⓘ</button>
+              <button className={`btn sm ${follow ? 'active' : ''}`} aria-label={follow ? 'Stop following' : 'Follow'} onClick={(e) => { e.stopPropagation(); store.set({ follow: !follow }); }}>{follow ? '◉' : '○'}</button>
+              <button className="btn sm" aria-label="Deselect" onClick={(e) => { e.stopPropagation(); store.set({ selected: null, follow: false }); }}>✕</button>
             </div>
           </div>
         )}

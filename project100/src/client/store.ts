@@ -7,7 +7,7 @@ export type View = 'observe' | 'setup' | 'experiments' | 'history' | 'analytics'
 export interface Speech { agentId: string; text: string; until: number; kind: 'say' | 'think' }
 export interface Fx { kind: string; x: number; y: number; x2?: number; y2?: number; t: number }
 
-export const OVERLAYS = ['territory', 'population', 'resources', 'settlements', 'combat', 'trade', 'destinations', 'deaths', 'construction', 'danger', 'perception', 'labels'] as const;
+export const OVERLAYS = ['territory', 'population', 'resources', 'settlements', 'combat', 'trade', 'destinations', 'deaths', 'construction', 'danger', 'perception', 'labels', 'health'] as const;
 export type Overlay = (typeof OVERLAYS)[number];
 
 export interface State {
@@ -42,13 +42,16 @@ export interface State {
   director: boolean;
   focusTile: { x: number; y: number; at: number } | null;
   replay: { active: boolean; tick: number; playing: boolean; speed: number; min: number; max: number } | null;
+  /** Survivor under the mouse pointer on the map (screen position relative to the map). */
+  hover: { id: string; x: number; y: number } | null;
+  showShortcuts: boolean;
 }
 
 const state: State = {
   connected: false, experimentId: null, config: null, world: null, terrain: null, worldVersion: 0,
   nodes: new Map(), nodesVersion: 0, containers: [], structures: [], corpses: [], settlements: [], structVersion: 0,
   agents: [], agentMap: new Map(), groups: [], groupMap: new Map(), territory: null, stats: null, events: [], frame: null,
-  speech: [], fx: [], selected: null, follow: false, view: 'observe', overlays: new Set(['labels', 'settlements']), showThoughts: false, director: false, focusTile: null, replay: null,
+  speech: [], fx: [], selected: null, follow: false, view: 'observe', overlays: new Set(['labels', 'settlements', 'health']), showThoughts: false, director: false, focusTile: null, replay: null, hover: null, showShortcuts: false,
 };
 
 let version = 0;

@@ -834,6 +834,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
       for (const [k, q] of Object.entries(r.inputs)) if ((a.inventory[k] ?? 0) < q) return d.made ? done(sim, a, `Made ${d.made * r.qty} ${ITEMS[d.item].name.toLowerCase()} before running out of ${k}.`) : fail(sim, a, t, `Missing ${k}.`);
       for (const [k, q] of Object.entries(r.inputs)) { sim.removeItem(a.inventory, k, q); sim.consumed(k, q); }
       sim.addItem(a.inventory, d.item, r.qty); sim.produced(d.item, r.qty);
+      (a.stats.crafted ??= {})[d.item] = (a.stats.crafted[d.item] ?? 0) + r.qty;
       sim.ensureEquipValid(a);
       sim.skillUp(a, r.skill === 'cooking' ? 'cooking' : r.skill === 'medicine' ? 'medicine' : 'crafting', 0.6);
       d.made++;

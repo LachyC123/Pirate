@@ -4,7 +4,9 @@ import type { ZoneView, AgentFrame, AgentSummary, AnimalFrame, ContainerView, Co
 import { FLAG_BLEEDING, FLAG_BUILDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_ILL, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_TALKING } from '../shared/protocol';
 import type { Simulation } from './sim/simulation';
 import type { Agent } from './sim/types';
-import { bestGatherTool } from './sim/gear';
+import { bestGatherTool, armorOf, warmthOf, slowOf, bestOf, weaponMods, illnessResistOf, stealthOf, hasNightVision, carriesLight, ammoCount } from './sim/gear';
+import { weaponOf } from './sim/combat';
+import { itemWeight } from '../shared/catalog';
 import type { ExperimentDB } from './persist/db';
 
 export function worldStatic(sim: Simulation): WorldStatic {
@@ -130,6 +132,21 @@ export function groupViews(sim: Simulation): GroupView[] {
   }));
 }
 
+/** Everything that follows from what the agent carries and wears, computed the way the simulation uses it. */
+function gearSummary(sim: Simulation, a: Agent) {
+  const w = weaponOf(sim, a);
+  const wd = w.id ? ITEMS[w.id] : undefined;
+  const pack = Object.keys(a.inventory).filter((k) => ITEMS[k]?.carryBonus).sort((p, q) => ITEMS[q].carryBonus! - ITEMS[p].carryBonus!)[0] ?? null;
+  return {
+    weapon: w.id, damage: Math.round(w.damage), range: Math.round(w.range * 10) / 10, ranged: w.ranged, rateMin: wd?.cooldown ?? (w.ranged ? 3 : 2),
+    ammo: wd?.ammo ?? null, ammoCount: wd?.ammo ? ammoCount(a, wd.ammo) : 0, round: w.round ?? null, pierce: Math.round(w.pierce * 100),
+    shield: bestOf(a, 'guard').id, pack, mods: Object.keys(a.inventory).filter((k) => ITEMS[k]?.mod),
+    protection: Math.round(armorOf(a) * 100), warmth: Math.round(warmthOf(a) * 100), speed: Math.round(slowOf(a) * 100),
+    vision: Math.round(sim.visionRadius(a) * 10) / 10, carry: { weight: Math.round(itemWeight(a.inventory) * 10) / 10, cap: sim.carryCap(a) },
+    illnessResist: Math.round(illnessResistOf(a) * 100), stealth: Math.round((1 - stealthOf(a)) * 100), nightVision: hasNightVision(a), light: carriesLight(a),
+  };
+}
+
 /** Full observer view of one agent (the observer may see everything; agents never can). */
 export function agentDetail(sim: Simulation, a: Agent, db: ExperimentDB | null, config: Simulation['config']) {
   const g = a.groupId ? sim.groups.get(a.groupId) : undefined;
@@ -153,6 +170,7 @@ export function agentDetail(sim: Simulation, a: Agent, db: ExperimentDB | null, 
     knownAgents: Object.keys(a.knownAgents).length,
     explored: Buffer.from(a.explored).toString('base64'),
     playstyle: playstyle(sim, a),
+    gear: gearSummary(sim, a),
     stats: { ...a.stats, decisions: a.decisionCount, invalidDecisions: a.invalidDecisions, failedActions: a.failedActions, completedActions: a.completedActions },
     feedback: a.feedback.slice(-20),
     memories: db ? db.memoriesFor(a.id, 300) : sim.memory.all(a.id).slice(-300).reverse(),

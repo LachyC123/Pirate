@@ -6,6 +6,7 @@ import { controllerBadge } from './AgentList';
 import { fmtTick } from './EventFeed';
 import { sceneRef } from '../game/WorldScene';
 import { playstyleBadge } from './Broadcast';
+import { Vitals, Loadout, InventoryGrid, RecordTiles } from './CharacterSheet';
 
 type Tab = 'overview' | 'relationships' | 'memory' | 'conversations' | 'timeline' | 'decisions';
 
@@ -59,6 +60,14 @@ export function Inspector({ id }: { id: string }) {
         {tab === 'overview' && (
           <>
             <div className="section">
+              <h4>Condition</h4>
+              <Vitals needs={d.needs} />
+            </div>
+            <div className="section">
+              <h4>Loadout</h4>
+              <Loadout d={d} />
+            </div>
+            <div className="section">
               <h4>Current state</h4>
               <div className="row" style={{ marginBottom: 8 }}>
                 <span className={`badge ${d.status === 'thinking' ? 'think' : ''}`}>{d.status === 'thinking' ? 'awaiting decision…' : d.status}</span>
@@ -80,26 +89,10 @@ export function Inspector({ id }: { id: string }) {
               </div>
             )}
             <div className="section">
-              <h4>Condition</h4>
-              <div className="bars">
-                <Bar label="Health" v={d.needs.health} color={needColor(d.needs.health)} />
-                <Bar label="Satiety" v={d.needs.satiety} color={needColor(d.needs.satiety)} />
-                <Bar label="Hydration" v={d.needs.hydration} color={needColor(d.needs.hydration)} />
-                <Bar label="Energy" v={d.needs.energy} color={needColor(d.needs.energy)} />
-                {d.needs.cold > 5 && <Bar label="Cold" v={d.needs.cold} color="#6aa9ff" />}
-                {d.needs.illness > 0 && <Bar label="Illness" v={d.needs.illness} color="#a0d468" />}
-              </div>
-              {d.needs.bleeding > 0 && <div className="note bad" style={{ marginTop: 8 }}>Bleeding (severity {d.needs.bleeding}/3)</div>}
-            </div>
-            <div className="section">
-              <h4>Inventory · equipment</h4>
-              <div className="inv">
-                {Object.entries(d.inventory as Record<string, number>).map(([k, v]) => (
-                  <span className="slot" key={k} title={k} style={d.equipped.weapon === k || d.equipped.armor === k || d.equipped.head === k ? { borderColor: 'var(--accent)' } : undefined}><img src={itemIconUrl(k)} alt="" />{k.replace(/_/g, ' ')} <b>{v}</b></span>
-                ))}
-                {!Object.keys(d.inventory).length && <span className="dim">Empty-handed.</span>}
-              </div>
-              <div className="dim" style={{ marginTop: 6, fontSize: 12 }}>Weapon: {d.equipped.weapon ?? 'none'} · Body: {d.equipped.armor ?? 'none'} · Head: {d.equipped.head ?? 'none'}{Object.keys(d.currency).length ? ` · Currency: ${Object.entries(d.currency).map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}</div>
+              <h4>Inventory</h4>
+              <InventoryGrid inventory={d.inventory} equipped={d.equipped} />
+              {Object.keys(d.currency).length > 0 && <div className="dim" style={{ marginTop: 6, fontSize: 12 }}>Recorded currency: {Object.entries(d.currency).map(([k, v]) => `${v} ${k}`).join(', ')}</div>}
+              <div className="dim" style={{ marginTop: 6, fontSize: 11.5 }}>Hover, tap or focus an item for what it does and how it is made. Worth about {d.wealth} in trade value.</div>
             </div>
             {(d.beliefs.length > 0 || d.selfImage) && (
               <div className="section">
@@ -122,15 +115,8 @@ export function Inspector({ id }: { id: string }) {
             </div>
             <div className="section">
               <h4>Record</h4>
-              <div className="kv">
-                <dt>Decisions</dt><dd>{d.stats.decisions} ({d.stats.invalidDecisions} unusable)</dd>
-                <dt>Actions</dt><dd>{d.stats.completedActions} completed · {d.stats.failedActions} failed</dd>
-                <dt>Conversations</dt><dd>{d.stats.conversations}</dd>
-                <dt>Given / received</dt><dd>{d.stats.given} / {d.stats.received} items</dd>
-                <dt>Built · treated</dt><dd>{d.stats.built} structures · {d.stats.treated} patients</dd>
-                <dt>Kills · thefts</dt><dd>{d.stats.kills} · {d.stats.stolen}</dd>
-                <dt>Knowledge</dt><dd>{d.knownPlaces} places · {d.knownAgents} people</dd>
-              </div>
+              <RecordTiles d={d} />
+              <div className="dim" style={{ fontSize: 11.5, marginTop: 8 }}>{d.stats.decisions} decisions ({d.stats.invalidDecisions} unusable) · {d.stats.completedActions} actions completed, {d.stats.failedActions} failed · knows {d.knownPlaces} places and {d.knownAgents} people</div>
             </div>
             <div className="section">
               <h4>Recent perceptions & results</h4>

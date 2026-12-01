@@ -89,6 +89,7 @@ export function attackAgent(sim: Simulation, a: Agent, t: Agent): boolean {
 
 export function damageAgent(sim: Simulation, t: Agent, dmg: number, attacker: Agent | null, weapon: string | null, cause?: string, quiet = false) {
   t.health -= dmg;
+  t.stats.damageTaken = (t.stats.damageTaken ?? 0) + dmg;
   const wd = weapon ? ITEMS[weapon] : undefined;
   const gun = !!wd?.ammo && wd.ammo !== 'arrows';
   const bladed = weapon && (gun || wd?.ammo === 'arrows' || ['knife', 'bone_knife', 'stone_knife', 'combat_knife', 'machete', 'cleaver', 'sword', 'longsword', 'spear', 'bone_spear', 'pitchfork', 'axe', 'metal_axe', 'battle_axe', 'spiked_club', 'chainsaw'].includes(weapon));
