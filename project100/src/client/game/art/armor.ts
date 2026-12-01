@@ -11,8 +11,8 @@
  */
 import type { Appearance } from '../../../shared/protocol';
 import { CHAR_W, CHAR_H, CHAR_COLS, CHAR_ROWS } from './contract';
-import { Spr, col, mix, A, type C } from './px';
-import { WOOD, METAL, RUST, CLOTH, GOLD, BELT, type Ramp3 } from './palette';
+import { Spr, col, mix, hash, A, type C } from './px';
+import { WOOD, METAL, RUST, CLOTH, GOLD, BELT, SHOE, type Ramp3 } from './palette';
 import { TG, look, drawFront, drawSide, lying, type FigGeo, type Look } from './characters';
 
 // ------------------------------------------------------------------ tagging buffer
@@ -51,6 +51,8 @@ class TagSpr extends Spr {
 }
 
 // ------------------------------------------------------------------ painting context
+
+const SHOE_COLS = new Set([SHOE.hi, SHOE.base, SHOE.sh, SHOE.deep].map((c) => col(c)));
 
 const RI = (R: Ramp3, l: number) => (l <= 0 ? R.hi : l === 1 ? R.base : l === 2 ? R.sh : R.deep);
 
@@ -104,6 +106,15 @@ class Ctx {
     }
     if (rivet) for (const [x, y] of near) if (y === ty + 1 && (x & 1)) this.put(x, y, rivet);
   }
+  /** Every visible pixel carrying one of `tags`: fn(x, y, tag, level). */
+  tagged(tags: number[], fn: (x: number, y: number, t: number, l: number) => string | null) {
+    for (let y = 0; y < this.b.h; y++) for (let x = 0; x < this.b.w; x++) {
+      const t = this.vis(x, y);
+      if (tags.includes(t)) this.put(x, y, fn(x, y, t, this.level(x, y)));
+    }
+  }
+  /** Is the body pixel under (x, y) one of the shoe colours? */
+  shoe(x: number, y: number): boolean { return SHOE_COLS.has(this.b.g(x, y)); }
   /** Paint row spans (absolute coordinates) except over raised arms / hands. */
   spans(rows: [number, number, number][], fn: (x: number, y: number, a: number, b: number) => string | null) {
     for (const [y, a, b] of rows) for (let x = a; x <= b; x++) {
@@ -387,6 +398,419 @@ const hideHood: Paint = (c) => {
   if (!c.side && !c.back) { c.put(hx + 3, ty, '#e0c48a'); c.put(hx + 6, ty, '#e0c48a'); } // drawstring ends
 };
 
+// ------------------------------------------------------------------ expansion II: body
+
+const BONE: Ramp3 = { hi: '#fbf4e2', base: '#e0d3b0', sh: '#ad9e7a', deep: '#75674c' };
+const CORD = '#c9ad78';
+const SHAG: Ramp3 = { hi: '#c8a47a', base: '#9a7650', sh: '#6e5236', deep: '#4a3624' };
+const QUILT: Ramp3 = { hi: '#e88a5e', base: '#c0603a', sh: '#8e432a', deep: '#5e2a1c' };
+const OLIVE: Ramp3 = { hi: '#8e9862', base: '#666e42', sh: '#484f2e', deep: '#2f341d' };
+const HAZ: Ramp3 = { hi: '#ffe88a', base: '#f0c830', sh: '#c09a18', deep: '#806410' };
+const JUG: Ramp3 = { hi: '#7a828c', base: '#4a5058', sh: '#30343a', deep: '#1c1e22' };
+const MAIL: Ramp3 = { hi: '#e2e8ee', base: '#a8b2bc', sh: '#6c7680', deep: '#444c56' };
+const SIGN_R: Ramp3 = { hi: '#e86058', base: '#c8302c', sh: '#8e2420', deep: '#5a1614' };
+const SIGN_Y = '#f2c838';
+const SIGN_W = '#ece8e0';
+const GHILLIE = ['#55803a', '#365a2c', '#7aa648', '#6a5a36', '#4c3c24', '#8a7a4a', '#44663a'];
+const RUBBER = '#2a2c30';
+const GREEN_LENS = '#38e070';
+
+/** Mid column of the torso in the current view. */
+const midX = (c: Ctx) => Math.floor((c.g.x0 + c.g.x1) / 2);
+
+/** Paint pixels just outside the body, next to `inner` tags, chosen by `pick` (fringes, flares). */
+function fringe(c: Ctx, inner: number[], y0: number, y1: number, pick: (x: number, y: number) => string | null) {
+  const hits: [number, number][] = [];
+  for (let y = y0; y <= y1; y++) for (let x = 0; x < c.b.w; x++) {
+    if (c.vis(x, y) !== TG.NONE) continue;
+    const n = [c.vis(x - 1, y), c.vis(x + 1, y), c.vis(x, y - 1)];
+    if (n.some((t) => inner.includes(t))) hits.push([x, y]);
+  }
+  for (const [x, y] of hits) c.put(x, y, pick(x, y));
+}
+
+const boneArmor: Paint = (c) => {
+  const mid = midX(c);
+  c.torso((x, y, u, v, W, l) => {
+    if (v === 0) return RI(SHAG, Math.max(0, l - 1));
+    if (v >= 1 && v <= 5 && (v & 1)) {
+      if (c.front && (x === mid || x === mid + 1)) return v === 3 ? CORD : BONE.deep; // sternum lacing
+      return u === 0 ? BONE.hi : u === W - 1 ? BONE.sh : RI(BONE, Math.min(2, l));
+    }
+    return RI(SHAG, Math.min(3, l + 1));
+  });
+  c.pads(BONE, 1);
+};
+
+const furCloak: Paint = (c) => {
+  const { x0, x1, ty } = c.g;
+  const shag = (x: number, y: number, l: number) => (hash(x - x0, y - ty, 7) < 0.22 ? SHAG.deep : RI(SHAG, l));
+  const ragged = (x: number) => hash(x - x0, 3, 9) < 0.45;
+  const collar = (x: number) => ((x & 1) ? '#e8dcc4' : '#c8b898');
+  if (c.back) {
+    // the cloak covers the whole back and hangs to the knees, a little wider than the body
+    c.torso((x, y, u, v, W, l) => (v === 0 ? collar(x) : shag(x, y, l)), true);
+    c.sleeves((x, y, l, cuff) => (cuff ? null : shag(x, y, l)));
+    for (let y = ty + 7; y <= ty + 10; y++) for (let x = x0 - 2; x <= x1 + 2; x++) {
+      const t = c.vis(x, y);
+      if (t !== TG.LEG && t !== TG.NONE && t !== TG.BELT) continue;
+      if (y === ty + 10 && ragged(x)) continue;
+      if ((x === x0 - 2 || x === x1 + 2) && y > ty + 8) continue;
+      c.put(x, y, x <= x0 - 1 ? SHAG.base : x >= x1 + 1 ? SHAG.deep : shag(x, y, y > ty + 8 ? 2 : 1));
+    }
+    return;
+  }
+  if (c.side) {
+    // profile: the cloak covers the near arm and back half of the body and trails behind
+    const half = x0 + Math.floor((x1 - x0 + 1) / 2) - 1;
+    c.torso((x, y, u, v, W, l) => (v === 0 ? collar(x) : x < half ? null : shag(x, y, l)), true);
+    c.sleeves((x, y, l, cuff) => (cuff ? null : shag(x, y, Math.max(1, l))));
+    for (let y = ty; y <= ty + 10; y++) for (let x = half; x <= x1 + 2; x++) {
+      const t = c.vis(x, y);
+      if (t !== TG.NONE && t !== TG.LEG && t !== TG.BELT) continue;
+      if (y < ty + 7 && x <= x1) continue;
+      if (x > x1 + 1 && y < ty + 2) continue;
+      if (y === ty + 10 && ragged(x)) continue;
+      c.put(x, y, x >= x1 + 1 ? SHAG.sh : shag(x, y, 2));
+    }
+    return;
+  }
+  // front: open cloak; fur over the arms and down each side, dark lining showing at the edges
+  c.torso((x, y, u, v, W, l) => {
+    if (v === 0) return collar(x);
+    if (u === 0 || u === W - 1) return shag(x, y, u === 0 ? 0 : 2);
+    if (u === 1 || u === W - 2) return '#3a2a20';
+    return null;
+  });
+  c.sleeves((x, y, l, cuff) => (cuff ? null : shag(x, y, l)));
+  for (let y = ty + 4; y <= ty + 10; y++) for (const x of [x0 - 2, x0 - 1, x1 + 1, x1 + 2]) {
+    const t = c.vis(x, y);
+    if (t !== TG.NONE && t !== TG.LEG) continue;
+    if (y === ty + 10 && ragged(x)) continue;
+    c.put(x, y, x < x0 ? (x === x0 - 2 ? SHAG.hi : SHAG.base) : (x === x1 + 2 ? SHAG.deep : SHAG.sh));
+  }
+  c.put(midX(c), ty, '#e0d3b0'); c.put(midX(c) + 1, ty, '#ad9e7a'); // bone clasp
+};
+
+const paddedJacket: Paint = (c) => {
+  const R = QUILT;
+  const mid = midX(c);
+  // puffer: horizontal baffles (lit row, base row, shaded seam) over torso and sleeves
+  const baffle = (y: number, l: number) => {
+    const k = (y - c.g.ty + 2) % 3;
+    return k === 0 ? RI(R, Math.max(0, l - 1)) : k === 2 ? RI(R, Math.min(3, l + 1)) : RI(R, l);
+  };
+  c.torso((x, y, u, v, W, l) => {
+    if (v === 0) return R.hi; // collar
+    if (c.front && x === mid) return v === 5 ? '#d6dade' : '#9aa1a8'; // zip
+    return baffle(y, u === W - 1 ? 2 : l);
+  }, true);
+  c.sleeves((x, y, l, cuff) => (cuff ? R.deep : baffle(y, l)));
+  // puffy hem over the hips
+  for (let x = c.g.x0; x <= c.g.x1; x++) if (c.vis(x, c.g.ty + 7) === TG.LEG) c.put(x, c.g.ty + 7, x === c.g.x0 ? R.base : R.sh);
+};
+
+const roadSignVest: Paint = (c) => {
+  const mid = midX(c);
+  const { ty } = c.g;
+  c.torso((x, y, u, v, W, l) => {
+    if (v === 0) return '#a6aaac';
+    if (c.back) {
+      // a stop sign bolted across the back: red octagon with a white rim
+      const dx = Math.abs(x - mid - 0.5), dy = Math.abs(v - 3);
+      const d = dx + dy * 0.9;
+      if (d > 4.3) return RI({ hi: '#c4c8ca', base: '#a6aaac', sh: '#7a7e84', deep: '#55585e' }, l);
+      if (d > 3.5) return SIGN_W;
+      return v === 3 && dx < 3 ? SIGN_W : RI(SIGN_R, Math.min(2, l));
+    }
+    if (c.side) return v === 2 || v === 4 ? SIGN_W : RI(SIGN_R, l);
+    // front: yellow warning diamond on the chest, red/white panels on the sides
+    const dx = Math.abs(x - mid - 0.5), dy = Math.abs(v - 3);
+    if (dx + dy <= 2.6) return dx + dy > 1.6 ? '#2a2620' : SIGN_Y;
+    if (u === 0 || u === W - 1) return v % 2 ? SIGN_W : RI(SIGN_R, l);
+    return RI(SIGN_R, Math.min(3, l + (u > W / 2 ? 1 : 0)));
+  });
+  c.pads({ hi: '#d4d8d8', base: '#a6aaac', sh: '#7a7e84', deep: '#55585e' }, 1, '#e8eef0');
+  if (c.front) { c.put(c.g.x0, ty + 1, '#e8eef0'); c.put(c.g.x1, ty + 1, '#e8eef0'); }
+};
+
+const ghillieSuit: Paint = (c) => {
+  const { x0, ty } = c.g;
+  const camo = (x: number, y: number) => GHILLIE[Math.floor(hash(x - x0, y - ty, 3) * GHILLIE.length)];
+  // shaggy over torso, sleeves, legs and as a hood over the hair; strips hang past the silhouette
+  c.torso((x, y) => camo(x, y), true);
+  c.sleeves((x, y) => camo(x, y));
+  c.tagged([TG.LEG], (x, y) => (c.shoe(x, y) ? null : y > ty + 8 && hash(x - x0, y - ty, 5) < 0.5 ? null : camo(x, y)));
+  c.tagged([TG.HAIR, TG.CAP, TG.PACK], (x, y) => camo(x, y));
+  // hood: frame the face with strands at the sides of the head (not over the face)
+  const { hx, hy } = c.g;
+  if (!c.side) {
+    for (let y = hy + 2; y <= hy + 7; y++) for (const x of [hx - 1, hx + 10]) if (c.vis(x, y) !== TG.ARM && c.vis(x, y) !== TG.HAND) c.put(x, y, camo(x, y));
+  } else {
+    for (let y = hy + 1; y <= hy + 8; y++) for (let x = hx + 5; x <= hx + 10; x++) {
+      const t = c.vis(x, y);
+      if (t === TG.HEAD || t === TG.NONE || t === TG.HAIR) c.put(x, y, camo(x, y));
+    }
+  }
+  c.spans(domeRows(c, hy - 1, c.back ? hy + 8 : hy + 2), (x, y) => camo(x, y));
+  // loose strips hanging beyond the outline
+  fringe(c, [TG.TORSO, TG.ARM, TG.LEG, TG.HAIR], 0, c.b.h - 1, (x, y) => {
+    const h = hash(x - x0, y - ty, 11);
+    if (h > 0.42) return null;
+    if (y >= ty + 8 && h > 0.25) return null;
+    return GHILLIE[Math.floor(h * 13) % GHILLIE.length];
+  });
+};
+
+const chainmail: Paint = (c) => {
+  const R = MAIL;
+  const { x0, x1, ty } = c.g;
+  const ring = (x: number, y: number, l: number) => (((x + y) & 1) ? RI(R, Math.min(3, l + 2)) : RI(R, l));
+  c.torso((x, y, u, v, W, l) => {
+    if (v === 0) return LEATHER.sh; // leather collar
+    return ring(x, y, u === W - 1 ? 2 : l);
+  }, true);
+  // mail skirt over the hips, short mail sleeves
+  for (let x = x0; x <= x1; x++) if (c.vis(x, ty + 7) === TG.LEG) c.put(x, ty + 7, ring(x, ty + 7, 2));
+  c.sleeves((x, y, l, cuff) => (cuff ? R.deep : y > ty + 3 ? null : ring(x, y, l)));
+};
+
+const hazmatSuit: Paint = (c) => {
+  const R = HAZ;
+  const { hx, hy, ty } = c.g;
+  c.torso((x, y, u, v, W, l) => {
+    if (c.front && x === midX(c) && v >= 1) return R.sh; // sealed zip
+    if (v === 5) return RUBBER; // waist seal
+    return RI(R, l);
+  }, true);
+  c.sleeves((x, y, l) => RI(R, l));
+  c.tagged([TG.HAND], () => RUBBER); // gloves
+  c.tagged([TG.LEG], (x, y, t, l) => (c.shoe(x, y) ? (l <= 1 ? '#3a3c40' : RUBBER) : RI(R, l)));
+  c.tagged([TG.HAIR, TG.CAP, TG.SCARF], (x, y, t, l) => RI(R, Math.max(0, l)));
+  // hood over the whole head with a clear visor over the face
+  const fx0 = c.side ? hx - 1 : hx + 1, fx1 = c.side ? hx + 4 : hx + 8;
+  const rows: [number, number, number][] = [];
+  for (const r of domeRows(c, hy - 2, hy + 2)) rows.push(r);
+  for (let y = hy + 3; y <= hy + 9; y++) rows.push(c.side ? [y, hx - 1, hx + 10] : [y, hx - 1, hx + 10]);
+  rows.push([ty, c.g.x0, c.g.x1]);
+  c.spans(rows, (x, y, a, b) => {
+    if (!c.back && y >= hy + 3 && y <= hy + 8 && x >= fx0 && x <= fx1) return null;
+    if (y === ty) return R.sh;
+    return domeShade(R, x, a, b, y, hy - 2);
+  });
+  if (!c.back) for (let y = hy + 3; y <= hy + 8; y++) for (let x = fx0; x <= fx1; x++) {
+    const t = c.vis(x, y);
+    if (t === TG.ARM || t === TG.HAND) continue;
+    if (y === hy + 3 || x === fx0 || x === fx1 || y === hy + 8) { c.put(x, y, RUBBER); continue; }
+    const streak = (x - fx0) + (y - hy - 3) === 3;
+    c.ov.pa(x, y, streak ? '#ffffff' : '#9ad6f0', streak ? 0.75 : 0.45);
+  }
+};
+
+const tacticalVest: Paint = (c) => {
+  const R = OLIVE;
+  const mid = midX(c);
+  c.torso((x, y, u, v, W, l) => {
+    if (v === 0) return R.hi; // shoulder straps
+    if (c.front) {
+      if (v >= 3 && v <= 4) {
+        // three magazine pouches with flaps
+        const k = (u - 1) % 3;
+        if (u === 0 || u === W - 1) return R.sh;
+        return v === 3 ? (k === 2 ? R.deep : R.hi) : (k === 2 ? R.deep : R.base);
+      }
+      if (v === 1 && x >= mid - 1 && x <= mid + 2) return '#7a8458'; // name-tape patch
+      if (v === 5) return R.deep; // cummerbund
+      return RI(R, l);
+    }
+    // back / side: plate with MOLLE rows
+    if (v === 2 || v === 4) return RI(R, Math.min(3, l + 2));
+    return RI(R, l);
+  });
+  c.pads(R, 0);
+};
+
+const juggernaut: Paint = (c) => {
+  const R = JUG;
+  const { x0, x1, ty } = c.g;
+  const mid = midX(c);
+  c.torso((x, y, u, v, W, l) => {
+    if (v === 0) return R.sh; // gorget
+    if (v === 2 || v === 4) return R.deep;
+    if (v === 3 || v === 5) return u === 0 ? R.hi : RI(R, Math.max(0, l - 1));
+    if (c.front && (x === mid || x === mid + 1) && v === 1) return x === mid ? R.hi : R.sh;
+    if ((c.front || c.back) && (u === 1 || u === W - 2) && v === 1) return '#b8c0c8'; // bolts
+    return RI(R, Math.min(3, l + (u >= W - 2 ? 1 : 0)));
+  }, true);
+  // faulds, greaves and sabatons
+  c.tagged([TG.LEG], (x, y, t, l) => {
+    if (c.shoe(x, y)) return R.deep;
+    if (y === ty + 7) return x === x0 ? R.base : R.sh;
+    if (y === ty + 8) return R.deep;
+    return y === ty + 9 ? R.hi : RI(R, Math.min(3, l + 1));
+  });
+  // plated arms and gauntlets
+  c.sleeves((x, y, l) => ((y - ty) % 3 === 2 ? R.deep : RI(R, l)));
+  c.tagged([TG.HAND], (x, y, t, l) => RI(R, Math.min(3, l + 1)));
+  c.pads(R, 2, '#b8c0c8');
+  // chunky pauldrons: two pixels proud of the shoulder on each side, and a ridge above
+  if (!c.side) {
+    for (let y = ty - 1; y <= ty + 3; y++) {
+      for (const [xa, out] of [[x0 - 3, -1], [x1 + 3, 1]] as [number, number][]) {
+        for (let k = 0; k <= 1; k++) {
+          const x = xa + out * k;
+          if (c.vis(x - out * (k + 1), y) !== TG.ARM && !(k === 1 && c.vis(x - out, y) === TG.NONE && c.vis(x - out * 2, y) === TG.ARM)) continue;
+          if (c.vis(x, y) !== TG.NONE) continue;
+          if (y === ty + 3 && k === 1) continue;
+          c.put(x, y, out < 0 ? (y === ty + 3 ? R.sh : y === ty - 1 ? R.hi : R.base) : (y >= ty + 2 ? R.deep : R.sh));
+        }
+      }
+    }
+  } else {
+    const sx = c.g.x0 + 1;
+    for (let y = ty - 1; y <= ty + 2; y++) for (let x = sx - 1; x <= sx + 3; x++) {
+      const t = c.vis(x, y);
+      if (t === TG.HEAD || t === TG.HAIR || t === TG.HAND) continue;
+      if (y === ty - 1 && (x === sx - 1 || x === sx + 3)) continue;
+      c.put(x, y, y === ty - 1 ? R.hi : y === ty + 2 ? R.deep : x === sx - 1 ? R.hi : R.base);
+    }
+  }
+};
+
+// ------------------------------------------------------------------ expansion II: head
+
+const boneHelmet: Paint = (c) => {
+  const R = BONE;
+  const { hx, hy } = c.g;
+  const top = hy - 2, rim = c.back ? hy + 3 : hy + 2;
+  coverTop(c, top, R);
+  c.spans(domeRows(c, top, rim), (x, y, a, b) => {
+    if (y === rim) return (x - a) % 2 ? R.sh : R.base; // brow ridge
+    if (!c.side && x === hx + 4 && y > top && y < rim) return R.deep; // suture
+    return domeShade(R, x, a, b, y, top);
+  });
+  // eye sockets of the skull over the brow (front), jagged teeth crest on top
+  if (c.front) { c.put(hx + 2, hy + 1, R.deep); c.put(hx + 7, hy + 1, R.deep); c.put(hx + 3, hy + 1, R.sh); c.put(hx + 6, hy + 1, R.sh); }
+  const crest = c.side ? [hx + 3, hx + 5, hx + 7] : [hx + 2, hx + 4, hx + 6];
+  for (const x of crest) c.spans([[top - 1, x, x]], () => R.hi);
+  if (c.side) c.spans([[hy + 1, hx - 2, hx - 1], [hy + 2, hx - 2, hx - 2]], () => R.sh); // snout brow
+};
+
+const bucketHelmet: Paint = (c) => {
+  const R: Ramp3 = { hi: '#e6eaee', base: '#aab2ba', sh: '#78808a', deep: '#4c535c' };
+  const { hx, hy } = c.g;
+  const top = hy - 3;
+  coverTop(c, top, R);
+  const rows: [number, number, number][] = [];
+  for (let y = top; y <= hy + 8; y++) {
+    const narrow = y < hy ? 1 : 0;
+    rows.push([y, hx - 1 + narrow, hx + 10 - narrow]);
+  }
+  c.spans(rows, (x, y, a, b) => {
+    if (y === top) return R.sh; // flat base of the bucket
+    if (y === hy + 8) return R.deep; // rolled rim
+    if (y === hy || y === hy + 6) return R.sh; // ridges
+    if (!c.back) {
+      const ex0 = c.side ? hx - 1 : hx + 1, ex1 = c.side ? hx + 3 : hx + 8;
+      if (y === hy + 4 && x >= ex0 && x <= ex1 && (c.side || x <= hx + 3 || x >= hx + 6)) return '#141216'; // eye holes
+    }
+    if (c.front && x === hx + 7 && y === hy + 2) return R.sh; // dent
+    if (c.front && x === hx + 2 && y === hy + 7) return RUST.base;
+    const t = (x - a) / Math.max(1, b - a);
+    return t < 0.25 ? R.hi : t > 0.8 ? R.sh : R.base;
+  });
+  // wire handle hanging at the side
+  if (c.side) c.spans([[hy + 5, hx + 9, hx + 9], [hy + 6, hx + 10, hx + 10], [hy + 7, hx + 10, hx + 10]], () => R.deep);
+  else { c.put(hx - 2, hy + 3, R.sh); c.put(hx - 2, hy + 4, R.deep); c.put(hx + 11, hy + 3, R.deep); c.put(hx + 11, hy + 4, R.deep); }
+};
+
+const gasMask: Paint = (c) => {
+  const { hx, hy } = c.g;
+  const rows: [number, number, number][] = [];
+  if (c.back) {
+    // only the straps across the back of the head
+    c.spans([[hy + 4, hx, hx + 9], [hy + 6, hx + 1, hx + 8]], (x, y) => (x === hx + 4 && y === hy + 4 ? '#8a8e94' : RUBBER));
+    return;
+  }
+  if (c.side) {
+    for (let y = hy + 3; y <= hy + 9; y++) rows.push([y, hx - 1, hx + 4]);
+    c.spans(rows, (x, y) => (x === hx - 1 && y <= hy + 4 ? null : x === hx + 4 ? '#1c1e22' : y === hy + 3 ? '#4a4c52' : RUBBER));
+    // lens
+    c.spans([[hy + 4, hx, hx + 2], [hy + 5, hx, hx + 2], [hy + 6, hx, hx + 2]], (x, y) => (x === hx + 2 || y === hy + 4 || y === hy + 6 ? '#5a5e66' : x === hx && y === hy + 5 ? '#6a9aa8' : '#1c2a30'));
+    // filter canister forward and down
+    c.spans([[hy + 7, hx - 3, hx - 1], [hy + 8, hx - 3, hx - 1], [hy + 9, hx - 3, hx - 1]], (x, y) => (x === hx - 3 ? OLIVE.hi : y === hy + 9 ? OLIVE.deep : x === hx - 1 ? OLIVE.sh : OLIVE.base));
+    // strap back over the head
+    c.spans([[hy + 4, hx + 5, hx + 10], [hy + 2, hx + 7, hx + 9]], (x) => (x === hx + 8 ? '#8a8e94' : RUBBER));
+    return;
+  }
+  for (let y = hy + 3; y <= hy + 9; y++) rows.push(y === hy + 9 ? [y, hx + 2, hx + 7] : [y, hx, hx + 9]);
+  c.spans(rows, (x, y) => (y === hy + 3 ? '#4a4c52' : x === hx ? '#3c3e44' : x === hx + 9 ? '#1c1e22' : RUBBER));
+  // two round dark lenses in metal rims over the eyes
+  for (const ex of [hx + 1, hx + 6]) {
+    c.spans([[hy + 4, ex, ex + 2], [hy + 5, ex, ex + 2], [hy + 6, ex, ex + 2]], (x, y) => {
+      const rimP = (x === ex || x === ex + 2) && (y === hy + 4 || y === hy + 6);
+      if (rimP) return null;
+      if (x === ex || x === ex + 2 || y === hy + 4 || y === hy + 6) return '#6a6e76';
+      return '#1c2a30';
+    });
+    c.put(ex + 1, hy + 5, ex === hx + 1 ? '#8ac0d0' : '#5a8a9a');
+  }
+  // filter canister on the chin, straps out to the sides
+  c.spans([[hy + 8, hx + 3, hx + 6], [hy + 9, hx + 3, hx + 6], [hy + 10, hx + 3, hx + 6]], (x, y) => (y === hy + 10 ? OLIVE.deep : x === hx + 3 ? OLIVE.hi : x === hx + 6 ? OLIVE.sh : (y === hy + 9 ? '#1c1c1c' : OLIVE.base)));
+  c.spans([[hy + 4, hx - 1, hx - 1], [hy + 4, hx + 10, hx + 10]], () => RUBBER);
+};
+
+const kevlarHelmet: Paint = (c) => {
+  const R = OLIVE;
+  const { hx, hy } = c.g;
+  const top = hy - 2, rim = c.back ? hy + 4 : hy + 3;
+  coverTop(c, top, R);
+  c.spans(domeRows(c, top, rim), (x, y, a, b) => {
+    if (y === rim) return x === a ? R.base : R.deep;
+    if (!c.back && !c.side && y === rim - 1 && x >= hx + 3 && x <= hx + 6) return x === hx + 3 ? '#646872' : '#3c3f46'; // NVG mount
+    if (c.side && y === rim - 1 && x >= hx && x <= hx + 1) return '#3c3f46';
+    return domeShade(R, x, a, b, y, top);
+  });
+  // flared rim over the ears + chin strap
+  if (c.side) {
+    c.spans([[hy + 3, hx - 2, hx - 1], [hy + 4, hx + 7, hx + 10], [hy + 5, hx + 9, hx + 10]], (x) => (x < hx ? R.sh : R.deep));
+    c.spans([[hy + 5, hx + 4, hx + 4], [hy + 6, hx + 4, hx + 4], [hy + 7, hx + 3, hx + 3], [hy + 8, hx + 3, hx + 3]], () => '#3a3822');
+  } else {
+    c.spans([[hy + 4, hx - 1, hx - 1], [hy + 4, hx + 10, hx + 10], [hy + 5, hx - 1, hx - 1], [hy + 5, hx + 10, hx + 10]], (x) => (x < hx ? R.base : R.deep));
+    if (c.front) c.spans([[hy + 6, hx, hx], [hy + 7, hx, hx], [hy + 8, hx + 1, hx + 1], [hy + 6, hx + 9, hx + 9], [hy + 7, hx + 9, hx + 9], [hy + 8, hx + 8, hx + 8]], () => '#3a3822');
+  }
+  if (!c.side) c.put(hx + 2, top + 1, R.hi);
+};
+
+const nightVision: Paint = (c) => {
+  const { hx, hy } = c.g;
+  const strap = '#2a2c22';
+  if (c.back) {
+    c.spans([[hy + 4, hx, hx + 9], [hy - 1, hx + 4, hx + 4], [hy, hx + 4, hx + 4], [hy + 1, hx + 4, hx + 4], [hy + 2, hx + 4, hx + 4], [hy + 3, hx + 4, hx + 4]], (x, y) => (x === hx + 4 && y === hy + 4 ? '#5a5e66' : strap));
+    return;
+  }
+  if (c.side) {
+    // twin tubes sticking out in front of the eyes, green lens at the end
+    c.spans([[hy + 4, hx - 3, hx + 2], [hy + 5, hx - 3, hx + 2], [hy + 6, hx - 2, hx + 2]], (x, y) => {
+      if (x === hx - 3) return y === hy + 4 ? '#b8ffc8' : GREEN_LENS;
+      if (x === hx - 2 && y === hy + 6) return '#1a8a3a';
+      return y === hy + 4 ? '#646872' : y === hy + 6 ? '#24262a' : '#3c3f46';
+    });
+    c.spans([[hy + 4, hx + 3, hx + 10], [hy + 1, hx + 5, hx + 5], [hy + 2, hx + 4, hx + 4], [hy + 3, hx + 3, hx + 3]], () => strap);
+    c.spans([[hy + 3, hx, hx + 1]], () => '#3c3f46'); // mount arm
+    return;
+  }
+  // front: housing across the eyes with two green lenses, strap at the sides and over the crown
+  c.spans([[hy + 4, hx + 1, hx + 8], [hy + 5, hx + 1, hx + 8], [hy + 6, hx + 1, hx + 8], [hy + 7, hx + 2, hx + 7]], (x, y) => {
+    for (const ex of [hx + 2, hx + 6]) if ((x === ex || x === ex + 1) && (y === hy + 5 || y === hy + 6)) return x === ex && y === hy + 5 ? '#b8ffc8' : y === hy + 6 && x === ex + 1 ? '#1a8a3a' : GREEN_LENS;
+    if (y === hy + 4) return '#646872';
+    if (y === hy + 7) return '#24262a';
+    return x === hx + 1 ? '#4e525a' : '#3c3f46';
+  });
+  c.spans([[hy + 3, hx + 4, hx + 5], [hy + 2, hx + 4, hx + 5]], (x) => (x === hx + 4 ? '#646872' : '#3c3f46')); // mount
+  c.spans([[hy + 5, hx - 1, hx], [hy + 5, hx + 9, hx + 10], [hy - 1, hx + 4, hx + 5], [hy, hx + 4, hx + 5], [hy + 1, hx + 4, hx + 5]], () => strap);
+};
+
 const ARMOR: Record<string, Paint> = {
   cloth_wraps: clothWraps,
   leather_armor: leatherArmor,
@@ -399,11 +823,28 @@ const ARMOR: Record<string, Paint> = {
   metal_helmet: metalHelmet,
   riot_helmet: riotHelmet,
   heavy_helmet: heavyHelmet,
+  bone_armor: boneArmor,
+  fur_cloak: furCloak,
+  padded_jacket: paddedJacket,
+  road_sign_vest: roadSignVest,
+  ghillie_suit: ghillieSuit,
+  chainmail,
+  hazmat_suit: hazmatSuit,
+  tactical_vest: tacticalVest,
+  juggernaut_armor: juggernaut,
+  bone_helmet: boneHelmet,
+  bucket_helmet: bucketHelmet,
+  gas_mask: gasMask,
+  kevlar_helmet: kevlarHelmet,
+  night_vision: nightVision,
 };
 
 /** Ids that drawArmorSheet supports, by slot. */
-export const ARMOR_BODY = ['cloth_wraps', 'leather_armor', 'wooden_armor', 'scrap_armor', 'winter_coat', 'riot_vest', 'plate_armor'];
-export const ARMOR_HEAD = ['hide_hood', 'metal_helmet', 'riot_helmet', 'heavy_helmet'];
+export const ARMOR_BODY = [
+  'cloth_wraps', 'leather_armor', 'wooden_armor', 'scrap_armor', 'winter_coat', 'riot_vest', 'plate_armor',
+  'bone_armor', 'fur_cloak', 'padded_jacket', 'road_sign_vest', 'ghillie_suit', 'chainmail', 'hazmat_suit', 'tactical_vest', 'juggernaut_armor',
+];
+export const ARMOR_HEAD = ['hide_hood', 'metal_helmet', 'riot_helmet', 'heavy_helmet', 'bone_helmet', 'bucket_helmet', 'gas_mask', 'kevlar_helmet', 'night_vision'];
 
 // ------------------------------------------------------------------ sheet
 

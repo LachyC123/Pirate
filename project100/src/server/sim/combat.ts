@@ -49,6 +49,8 @@ export function fxFor(wpn: WeaponInfo): 'arrow' | 'bullet' | 'rocket' | 'fire' {
 /** One attack attempt. Returns true if the target is now dead or gone. */
 export function attackAgent(sim: Simulation, a: Agent, t: Agent): boolean {
   const wpn = weaponOf(sim, a);
+  // decided before the attacker moves: a strike from cover the target cannot see
+  const ambush = !t.sleeping && !sim.canSee(t, a);
   spendRound(sim, a, wpn);
   a.anim = 'attack';
   a.combatTarget = t.id;
@@ -74,20 +76,21 @@ export function attackAgent(sim: Simulation, a: Agent, t: Agent): boolean {
     if (wpn.id && ITEMS[wpn.id].cooldown === 1 && wpn.ammo !== 'low_grade_fuel') hit -= 0.06; // automatic fire is less accurate per shot
   }
   if (t.sleeping || t.surrenderedTo) hit += 0.25;
+  if (ambush) hit += 0.2; // an attacker the target cannot see gets a free, better-aimed strike
   sim.skillUp(a, 'combat', 0.3);
   if (!sim.rng.chance(Math.max(0.08, Math.min(0.97, hit)))) return false;
-  let dmg = wpn.damage * sim.config.combatLethality * (0.75 + sim.rng.next() * 0.5) * (1 + a.skills.combat / 250);
+  let dmg = (ambush ? 1.3 : 1) * wpn.damage * sim.config.combatLethality * (0.75 + sim.rng.next() * 0.5) * (1 + a.skills.combat / 250);
   if (wpn.ammo === 'shells') dmg *= Math.max(0.25, 1 - Math.max(0, dist - 1.5) / wpn.range * (wpn.round === 'slug_shells' ? 0.25 : 0.8)); // spread
   const armor = armorOf(t) * (1 - wpn.pierce);
   dmg *= 1 - armor;
   if (wpn.incendiary && sim.rng.chance(0.4)) t.bleeding = Math.min(3, t.bleeding + 1); // burns
   a.stats.damageDealt += dmg;
   sim.listeners.fx?.('hit', t.x, t.y);
-  damageAgent(sim, t, dmg, a, wpn.id, undefined, wpn.quiet);
+  damageAgent(sim, t, dmg, a, wpn.id, undefined, wpn.quiet, ambush);
   return !t.alive;
 }
 
-export function damageAgent(sim: Simulation, t: Agent, dmg: number, attacker: Agent | null, weapon: string | null, cause?: string, quiet = false) {
+export function damageAgent(sim: Simulation, t: Agent, dmg: number, attacker: Agent | null, weapon: string | null, cause?: string, quiet = false, unseen = false) {
   t.health -= dmg;
   t.stats.damageTaken = (t.stats.damageTaken ?? 0) + dmg;
   const wd = weapon ? ITEMS[weapon] : undefined;
@@ -101,27 +104,39 @@ export function damageAgent(sim: Simulation, t: Agent, dmg: number, attacker: Ag
   if (attacker) {
     const firstBlow = t.lastAttackedBy !== attacker.id || sim.tick - t.lastAttackedTick > 30;
     t.lastAttackedBy = attacker.id; t.lastAttackedTick = sim.tick;
+    // the victim learns the attacker's face (not necessarily their name) only once they can see them
+    const knowsAttacker = !unseen;
+    if (knowsAttacker && !t.knownAgents[attacker.id]) t.knownAgents[attacker.id] = { id: attacker.id, nameKnown: false, name: '', lastSeenTick: sim.tick, x: attacker.x, y: attacker.y, groupName: null, lastSeenDoing: 'attacking you' };
+    if (knowsAttacker && t.knownAgents[attacker.id]?.lastSeenDoing !== 'attacking you' && !firstBlow) {
+      t.knownAgents[attacker.id].lastSeenDoing = 'attacking you';
+      sim.feedback(t, `Now you can see who is attacking you: ${sim.nameFor(t, attacker.id)}.`, 'event');
+      sim.adjustRel(t, attacker.id, { fear: 15, resentment: 25, trust: -35, affinity: -20 }, `${attacker.name} attacked me`);
+    }
     if (firstBlow) {
       sim.counters.attacks++;
       onAggression(sim, attacker, t);
-      sim.adjustRel(t, attacker.id, { fear: 15, resentment: 25, trust: -35, affinity: -20 }, `${attacker.name} attacked me`);
-      // the victim learns the attacker's face, not necessarily their name
-      if (!t.knownAgents[attacker.id]) t.knownAgents[attacker.id] = { id: attacker.id, nameKnown: false, name: '', lastSeenTick: sim.tick, x: attacker.x, y: attacker.y, groupName: null, lastSeenDoing: 'attacking you' };
-      sim.remember(t, 'episodic', `${sim.nameFor(t, attacker.id)} attacked me${weapon ? ` with a ${ITEMS[weapon].name.toLowerCase()}` : ''}.`, 8, 'witnessed', [attacker.id]);
-      sim.feedback(t, `You are being attacked by ${sim.nameFor(t, attacker.id)}!`, 'event');
+      const dir = compass(attacker.x - t.x, attacker.y - t.y);
+      if (knowsAttacker) {
+        sim.adjustRel(t, attacker.id, { fear: 15, resentment: 25, trust: -35, affinity: -20 }, `${attacker.name} attacked me`);
+        sim.remember(t, 'episodic', `${sim.nameFor(t, attacker.id)} attacked me${weapon ? ` with a ${ITEMS[weapon].name.toLowerCase()}` : ''}.`, 8, 'witnessed', [attacker.id]);
+        sim.feedback(t, `You are being attacked by ${sim.nameFor(t, attacker.id)}!`, 'event');
+      } else {
+        sim.remember(t, 'episodic', `Someone I could not see attacked me from the ${dir}${weapon ? ` with a ${ITEMS[weapon].name.toLowerCase()}` : ''} at (${Math.round(t.x)},${Math.round(t.y)}).`, 8, 'witnessed');
+        sim.feedback(t, `Someone you cannot see attacked you from the ${dir}!`, 'event');
+      }
       sim.trigger(t, 'attacked');
       sim.emit({
         type: 'attack', text: `${attacker.name} attacked ${t.name}${weapon ? ` with a ${ITEMS[weapon].name.toLowerCase()}` : ''}.`, importance: 6,
         actors: [attacker.id, t.id], x: t.x, y: t.y, radius: quiet ? 4 : 10, wtext: '{0} attacked {1}.', witnessImportance: 6, witnessTrigger: 'immediate_threat',
       });
-      reflexOnAttack(sim, t, attacker);
+      reflexOnAttack(sim, t, attacker, !knowsAttacker);
     }
   }
   if (t.health <= 0) sim.kill(t, attacker ? 'combat' : cause ?? 'injuries', attacker?.id ?? null);
 }
 
 /** Physical-layer reflex while the cognitive layer is reconsidering: follows the agent's chosen combat stance. */
-export function reflexOnAttack(sim: Simulation, t: Agent, attacker: Agent) {
+export function reflexOnAttack(sim: Simulation, t: Agent, attacker: Agent, unseen = false) {
   if (!t.alive) return;
   const busyFighting = t.task?.type === 'attack' && t.task.action.target === attacker.id;
   if (busyFighting) return;
@@ -136,7 +151,7 @@ export function reflexOnAttack(sim: Simulation, t: Agent, attacker: Agent) {
     }
     return;
   }
-  const action = stance === 'fight'
+  const action = stance === 'fight' && !unseen // you cannot fight back against someone you cannot see: run for it
     ? { type: 'attack' as const, target: attacker.id, mode: 'until_surrender' }
     : { type: 'flee' as const, target: attacker.id };
   sim.reflexAction(t, action);
@@ -147,7 +162,7 @@ export function attackAnimal(sim: Simulation, a: Agent, an: Animal): boolean {
   if (wpn.round) { spendRound(sim, a, wpn); shotFx(sim, wpn, a.x, a.y, an.x, an.y); }
   a.anim = 'attack';
   faceTowards(a, an.x, an.y);
-  const hit = 0.55 + a.skills.hunting / 200 + (wpn.ranged ? 0.05 : 0);
+  const hit = 0.55 + a.skills.hunting / 200 + (wpn.ranged ? 0.05 : 0) + (sim.cover(a).factor < 0.7 ? 0.1 : 0); // stalking from cover
   sim.skillUp(a, 'hunting', 0.3);
   if (!sim.rng.chance(hit)) { an.fleeFrom = a.id; return false; }
   an.hp -= wpn.damage * (1 + a.skills.hunting / 200);
@@ -177,4 +192,10 @@ export function faceTowards(a: { x: number; y: number; facing: number }, tx: num
   const dx = tx - a.x, dy = ty - a.y;
   if (Math.abs(dx) > Math.abs(dy)) a.facing = dx < 0 ? 1 : 2;
   else a.facing = dy < 0 ? 3 : 0;
+}
+
+function compass(dx: number, dy: number): string {
+  const a = Math.atan2(dy, dx) * 180 / Math.PI;
+  const names = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+  return names[(Math.round(a / 45) + 8) % 8];
 }

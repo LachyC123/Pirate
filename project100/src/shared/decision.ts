@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 export const ACTION_TYPES = [
   // movement
-  'move_to', 'explore', 'follow', 'flee', 'wait', 'guard', 'continue',
+  'move_to', 'explore', 'follow', 'flee', 'wait', 'guard', 'hide', 'continue',
   // survival & items
   'gather', 'drink', 'collect_water', 'eat', 'hunt', 'fish', 'sleep', 'craft', 'treat', 'search',
   'pick_up', 'loot', 'drop', 'equip', 'store', 'take', 'plant', 'harvest', 'add_fuel',

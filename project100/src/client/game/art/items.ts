@@ -5,6 +5,8 @@
 import { Spr, mix, lt } from './px';
 import { WOOD, WOOD_DARK, METAL, RUST, STONE, GOLD, CLOTH, BARK, type Ramp3 } from './palette';
 import { LEATHER, BLADE, DARKMETAL, shaft, GEAR_HELD, GEAR_ICONS, LONG_HELD } from './gear';
+import { GEAR2_HELD, LONG_HELD2 } from './gear2';
+import { ICONS2 } from './icons2';
 
 // ------------------------------------------------------------------ tools & weapons
 
@@ -104,10 +106,12 @@ function hoe(s: Spr) {
 }
 
 // 'axe' / 'pickaxe' are the stone tools; metal_axe / metal_pickaxe the forged ones (gear.ts).
-const HELD: Record<string, (s: Spr, held?: boolean) => void> = {
+export const HELD: Record<string, (s: Spr, held?: boolean) => void> = {
   hammer, knife, club, spear, sword, bow, pistol, fishing_rod: fishingRod, hoe,
   ...GEAR_HELD,
+  ...GEAR2_HELD,
 };
+for (const id of LONG_HELD2) LONG_HELD.add(id);
 
 /**
  * Held sprite. 16x16, or 20x20 for long guns (same centre-to-grip offset: the renderer centres the
@@ -134,8 +138,9 @@ function circleish(s: Spr, cx: number, cy: number, r: number, R: Ramp3) {
   }
 }
 
-const ICONS: Record<string, (s: Spr) => void> = {
+export const ICONS: Record<string, (s: Spr) => void> = {
   ...GEAR_ICONS,
+  ...ICONS2,
   berries(s) {
     s.p(7, 2, '#4a7a34'); s.p(8, 3, '#4a7a34'); s.hl(9, 11, 2, '#6aa048'); s.hl(10, 12, 3, '#4a7a34');
     const R: Ramp3 = { hi: '#ff9a9a', base: '#cc3344', sh: '#8a1e30', deep: '#5a1020' };

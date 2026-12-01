@@ -1,7 +1,7 @@
 /** Converts authoritative state into observer-side views for the spectator client. */
 import { NODES, STRUCTURES, darkness, timeOfDay, MINUTES_PER_DAY, itemValue, ITEMS } from '../shared/catalog';
 import type { ZoneView, AgentFrame, AgentSummary, AnimalFrame, ContainerView, CorpseView, GroupView, NodeView, SettlementView, StructureView, WorldStatic } from '../shared/protocol';
-import { FLAG_BLEEDING, FLAG_BUILDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_ILL, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_TALKING } from '../shared/protocol';
+import { FLAG_BLEEDING, FLAG_BUILDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_ILL, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_TALKING, FLAG_HIDDEN } from '../shared/protocol';
 import type { Simulation } from './sim/simulation';
 import type { Agent } from './sim/types';
 import { bestGatherTool, armorOf, warmthOf, slowOf, bestOf, weaponMods, illnessResistOf, stealthOf, hasNightVision, carriesLight, ammoCount } from './sim/gear';
@@ -60,6 +60,7 @@ export function agentFrames(sim: Simulation): AgentFrame[] {
     if (a.groupId && sim.groups.get(a.groupId)?.leaderId === a.id) s |= FLAG_LEADER;
     if (a.fallbackActive) s |= FLAG_FALLBACK;
     if (a.surrenderedTo) s |= FLAG_SURRENDERED;
+    if (sim.cover(a).factor < 0.55) s |= FLAG_HIDDEN;
     const f: AgentFrame = { id: a.id, x: Math.round(a.x * 100) / 100, y: Math.round(a.y * 100) / 100, f: a.facing, a: a.sleeping ? 'sleep' : a.anim, h: Math.round(a.health), s };
     const tk = a.task;
     const taskTool = tk?.type === 'gather' ? bestGatherTool(a, tk.data.resource).tool ?? undefined
@@ -143,7 +144,7 @@ function gearSummary(sim: Simulation, a: Agent) {
     shield: bestOf(a, 'guard').id, pack, mods: Object.keys(a.inventory).filter((k) => ITEMS[k]?.mod),
     protection: Math.round(armorOf(a) * 100), warmth: Math.round(warmthOf(a) * 100), speed: Math.round(slowOf(a) * 100),
     vision: Math.round(sim.visionRadius(a) * 10) / 10, carry: { weight: Math.round(itemWeight(a.inventory) * 10) / 10, cap: sim.carryCap(a) },
-    illnessResist: Math.round(illnessResistOf(a) * 100), stealth: Math.round((1 - stealthOf(a)) * 100), nightVision: hasNightVision(a), light: carriesLight(a),
+    illnessResist: Math.round(illnessResistOf(a) * 100), stealth: Math.round((1 - stealthOf(a) * sim.cover(a).factor) * 100), coverWhy: sim.cover(a).why, nightVision: hasNightVision(a), light: carriesLight(a),
   };
 }
 

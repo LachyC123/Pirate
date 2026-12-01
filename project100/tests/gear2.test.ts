@@ -7,6 +7,7 @@ import { weaponOf } from '../src/server/sim/combat';
 import { armorOf, waterCapacity, illnessResistOf } from '../src/server/sim/gear';
 import type { Agent, Structure } from '../src/server/sim/types';
 import { ITEMS, STRUCTURES, CARRY_CAPACITY } from '../src/shared/catalog';
+import { openGround } from './helpers';
 
 function cfg(over: Partial<ExperimentConfig> = {}, n = 4): ExperimentConfig {
   return ExperimentConfigSchema.parse({ name: 't', seed: 'gear2-seed', mapSize: 'small', budgetUsd: 0, wildlife: false, groups: [{ id: 't', label: 'T', count: n, controller: 'traditional' }], ...over });
@@ -78,8 +79,9 @@ describe('expansion II', () => {
   it('smoke hides people, camouflage shortens how far away you are noticed, night vision sees in the dark', () => {
     const sim = new Simulation(cfg());
     const [a, b] = sim.agents;
-    at(sim, a, 30, 30);
-    at(sim, b, a.x + 6, a.y);
+    const [ox, oy] = openGround(sim);
+    a.x = ox + 0.5; a.y = oy + 0.5; b.x = ox + 6.5; b.y = oy + 0.5;
+    b.anim = 'walk'; a.task = null; b.task = null;
     expect(sim.canSee(a, b, 10)).toBe(true);
     sim.zones.push({ kind: 'smoke', x: b.x, y: b.y, r: 3, until: sim.tick + 20, by: null });
     expect(sim.canSee(a, b, 10)).toBe(false);
@@ -87,7 +89,7 @@ describe('expansion II', () => {
     b.inventory = { ghillie_suit: 1 }; b.equipped.armor = 'ghillie_suit';
     expect(sim.canSee(a, b, 10)).toBe(false); // 6 tiles > 10 × 0.45
     b.x = a.x + 4;
-    expect(sim.canSee(a, b, 10)).toBe(true);
+    expect(sim.canSee(a, b, 10)).toBe(true); // 4 tiles < 10 × 0.45
     sim.tick = 1440 - 6 * 60 + 23 * 60; // late night
     a.inventory = {}; a.equipped.head = null;
     const plain = sim.visionRadius(a);

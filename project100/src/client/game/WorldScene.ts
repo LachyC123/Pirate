@@ -3,7 +3,7 @@ import { store, type Overlay } from '../store';
 import { art } from './art';
 import { TILE, CHAR_W, CHAR_H, CHAR_COLS, CHAR_ROWS, ANIMAL_FRAME, ANIMAL_COLS } from './art/contract';
 import { STRUCTURES } from '../../shared/catalog';
-import { FLAG_BLEEDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_TALKING, type AgentFrame } from '../../shared/protocol';
+import { FLAG_BLEEDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_HIDDEN, FLAG_TALKING, type AgentFrame } from '../../shared/protocol';
 import { T } from '../../shared/catalog';
 import { directorHold } from '../ui/Broadcast';
 
@@ -414,6 +414,8 @@ export class WorldScene extends Phaser.Scene {
       else if (anim === 'attack') col = 5 + (Math.floor(t / 130) % 2);
       else if (anim === 'sleep') { col = 7; row = 0; }
       a.body.setFrame(`${row}_${col}`);
+      const alpha = f.s && (f.s & FLAG_HIDDEN) ? 0.62 : 1;
+      if (a.c.alpha !== alpha) a.c.setAlpha(alpha);
       const bob = anim === 'idle' || anim === 'talk' ? Math.round(Math.sin(t / 420 + a.x) * 0.6) : 0;
       a.body.y = bob;
       // worn armour: overlay sheets share the body's frame layout
@@ -466,6 +468,7 @@ export class WorldScene extends Phaser.Scene {
         else if (f.s & FLAG_FIGHTING) st = '⚔';
         else if (f.s & FLAG_PENDING) st = '…';
         else if (f.s & FLAG_TALKING) st = '💬';
+        else if (f.s & FLAG_HIDDEN) st = '🌿';
         if (f.s & FLAG_BLEEDING) st += '🩸';
         if (f.s & FLAG_FALLBACK) st += 'ⓣ';
       }

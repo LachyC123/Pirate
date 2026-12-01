@@ -237,6 +237,20 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
       }
       return t({ until: sim.tick + Math.min(720, act.minutes ?? (act.type === 'guard' ? 120 : 30)), x, y });
     }
+    case 'hide': {
+      // find the best cover within a short dash, unless already in good cover
+      let bx = Math.floor(a.x), by = Math.floor(a.y), best = sim.terrainCover(bx, by).f;
+      if (best > 0.6) {
+        let score = best;
+        for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) {
+          const x = Math.floor(a.x) + dx, y = Math.floor(a.y) + dy;
+          if (dx * dx + dy * dy > 49 || !sim.world.passable(x, y)) continue;
+          const c = sim.terrainCover(x, y).f, sc = c + Math.hypot(dx, dy) * 0.015;
+          if (sc < score) { score = sc; best = c; bx = x; by = y; }
+        }
+      }
+      return t({ x: bx + 0.5, y: by + 0.5, until: sim.tick + Math.min(720, act.minutes ?? 60), settled: false, cover: best });
+    }
     case 'continue': return t();
     case 'gather': {
       const res = (act.resource ?? act.item ?? '').toLowerCase();
@@ -973,6 +987,19 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
       return stepConstruction(sim, a, t);
     case 'attack': return stepAttack(sim, a, t);
     case 'throw': return stepThrow(sim, a, t);
+    case 'hide': {
+      if (!d.settled) {
+        const r = moveToward(sim, a, d.x, d.y, 0.4);
+        if (r === 'blocked') d.settled = true;
+        else if (r === 'moving') return 'running';
+        d.settled = true;
+        const why = sim.cover(a).why.filter((w) => w !== 'keeping still' && w !== 'hiding');
+        sim.feedback(a, why.length ? `You are hidden among ${why.join(' and ')}. Keep still to stay unseen.` : 'There is little cover here; you crouch low, but you are still easy to spot.', 'result');
+      }
+      a.anim = 'idle';
+      if (sim.tick >= d.until) return done(sim, a, 'You stop hiding.');
+      return 'running';
+    }
     case 'surrender': {
       const to = act.target ?? a.lastAttackedBy ?? null;
       a.surrenderedTo = to ?? 'all'; a.surrenderTick = sim.tick;

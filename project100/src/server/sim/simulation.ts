@@ -580,9 +580,54 @@ export class Simulation {
     const d = Math.hypot(o.x - a.x, o.y - a.y);
     if (d <= 1.5) return true;
     if (this.inSmoke(o.x, o.y) || this.inSmoke((a.x + o.x) / 2, (a.y + o.y) / 2)) return d <= 2;
-    let range = vision * (o.anim === 'attack' ? 1 : stealthOf(o));
-    if (darkness(this.tick) > 0.3 && this.inFlare(o.x, o.y)) range = Math.max(range, 16);
-    return d <= range;
+    const night = darkness(this.tick) > 0.3;
+    // a light in the dark gives you away from far off, whatever cover you are in
+    const lit = night && (carriesLight(o) || this.nearLitFire(o.x, o.y, 2) || this.inFlare(o.x, o.y));
+    const fighting = o.anim === 'attack';
+    let range = lit ? Math.max(vision, 13) : vision;
+    range *= fighting ? 1 : stealthOf(o);
+    range *= lit ? Math.max(0.85, this.cover(o).factor) : this.cover(o).factor;
+    if (d > range) return false;
+    // line of sight: walls, rocks, cliffs and trees block the view
+    const ob = d > 3 ? this.world.obstruction(a.x, a.y, o.x, o.y) : 0;
+    if (ob >= 2) return d <= 3;
+    if (ob === 1) return d <= range * 0.7;
+    return true;
+  }
+
+  /**
+   * How exposed a person is (1 = in the open, lower = harder to spot): forest, nearby trees and
+   * bushes hide people; keeping still and deliberately hiding help; fighting gives you away.
+   */
+  cover(o: Agent): { factor: number; why: string[] } {
+    let { f, why } = this.terrainCover(Math.floor(o.x), Math.floor(o.y));
+    why = [...why];
+    const moving = o.anim === 'walk';
+    if (o.task?.type === 'hide' && o.task.data.settled) { f *= why.length ? 0.45 : 0.75; why.push('hiding'); }
+    else if (!moving && o.anim !== 'attack' && o.anim !== 'build' && o.anim !== 'work') { f *= 0.85; why.push('keeping still'); }
+    if (o.anim === 'attack') return { factor: Math.max(f, 0.9), why: ['fighting'] };
+    return { factor: f, why };
+  }
+
+  /** Cover offered by a tile: forest floor, trees and bushes around it. */
+  terrainCover(tx: number, ty: number): { f: number; why: string[] } {
+    let f = 1;
+    const why: string[] = [];
+    const w = this.world;
+    if (w.terrainAt(tx, ty) === T.FOREST) { f *= 0.65; why.push('forest'); }
+    let trees = 0, bush = false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!w.inBounds(tx + dx, ty + dy)) continue;
+      const ni = w.nodeAt[w.idx(tx + dx, ty + dy)];
+      if (ni < 0) continue;
+      const nd = w.nodes[ni];
+      if (nd.amount < 1) continue;
+      if (nd.kind === 'tree' || nd.kind === 'pine') trees++;
+      else if (nd.kind === 'berry_bush' || nd.kind === 'herb' || nd.kind === 'wild_wheat') bush = true;
+    }
+    if (bush) { f *= 0.7; why.push('bushes'); }
+    if (trees >= 2) { f *= 0.75; why.push('trees'); } else if (trees === 1) { f *= 0.88; why.push('a tree'); }
+    return { f, why };
   }
 
   private updateZones() {
@@ -691,6 +736,8 @@ export class Simulation {
     if (s && s.type === 'watchtower' && s.complete) r += 8;
     else if (a.task?.data?.onTower) r += 8;
     if (this.inSmoke(a.x, a.y)) return 2;
+    if (this.world.terrainAt(a.x, a.y) === T.ROCK) r += 2; // high ground
+    if (this.world.terrainAt(a.x, a.y) === T.FOREST) r -= 1.5; // trees close in the view
     return Math.max(3, r);
   }
 

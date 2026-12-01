@@ -24,6 +24,7 @@
 
 **Memory and knowledge**
 - Private memory: working (recent results), episodic, semantic, social, commitments, notes, reflections, summaries. Relevance retrieval; consolidation that never deletes originals; one-day and no-memory profiles for experiments; nightly LLM reflection producing the agent's own beliefs.
+- Realistic sight: forest, trees and bushes hide people; keeping still and the `hide` action hide them much better, while walking, working and fighting give them away; walls, rocks, cliffs and trees block line of sight; a torch, lantern or campfire at night is visible from far off; high rocky ground sees further. Agents hear footsteps, work, voices and fighting they cannot see. An attacker the target cannot see hits more often and harder, the victim does not learn who it was, and their reflex is to flee rather than fight back blind. Hidden survivors are drawn faded with a 🌿 for the observer.
 - Perception-limited knowledge: explored map, known resources, water, structures, people (names learned by hearing them speak), bodies, settlements; rumours and shared locations marked unverified; witnesses see events from their own perspective.
 
 **Society**

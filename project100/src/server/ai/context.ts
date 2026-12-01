@@ -108,6 +108,22 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
     if (people.length >= 14) break;
   }
   L(people.length ? `People in sight:\n${people.join('\n')}` : 'Nobody else is in sight.');
+  // sounds of people you cannot see
+  const heard: string[] = [];
+  for (const id of sim.world.agentsNear(a.x, a.y, 7)) {
+    if (id === a.id || nearbyIds.includes(id)) continue;
+    const o = sim.agentById.get(id)!;
+    if (!o.alive || o.sleeping) continue;
+    const d = Math.hypot(o.x - a.x, o.y - a.y);
+    const noisy = o.anim === 'attack' || o.anim === 'work' || o.anim === 'build' || (o.anim === 'walk' && d <= 5) || !!o.conversationId;
+    if (!noisy || d > 7) continue;
+    const what = o.anim === 'attack' ? 'fighting' : o.anim === 'work' || o.anim === 'build' ? 'working (chopping, digging or hammering)' : o.conversationId ? 'voices' : 'footsteps';
+    heard.push(`${what} about ${r0(d)} tiles ${dirName(o.x - a.x, o.y - a.y)}`);
+  }
+  if (heard.length) L(`You hear but cannot see: ${heard.slice(0, 4).join('; ')}. Someone is there.`);
+  const myCover = sim.cover(a);
+  if (myCover.factor < 0.75) L(`You are hard to spot (${myCover.why.join(', ')}): others notice you only at about ${Math.round(myCover.factor * 100)}% of their normal range.`);
+  else if (darkness(sim.tick) > 0.3 && (Object.keys(a.inventory).some((k) => ITEMS[k]?.light) || sim.nearLitFire(a.x, a.y, 2))) L('Your light makes you visible from far away in the dark.');
 
   // animals
   const animals = sim.world.animals.filter((an) => an.hp > 0 && Math.hypot(an.x - a.x, an.y - a.y) <= vision).slice(0, 6);

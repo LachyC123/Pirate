@@ -149,7 +149,7 @@ export function Loadout({ d }: { d: any }) {
         <Stat icon="🔥" label="Warmth" value={pct(g.warmth)} title="How much worn clothing reduces cold" />
         <Stat icon="👟" label="Speed" value={pct(g.speed)} title="Walking speed after heavy armour and weapons" />
         <Stat icon="👁" label="Sight" value={`${g.vision} tiles`} title="How far they can see right now (night, weather, binoculars, towers)" />
-        {g.stealth > 0 && <Stat icon="🌿" label="Camouflage" value={pct(g.stealth)} title="How much harder they are to notice" />}
+        {g.stealth > 0 && <Stat icon="🌿" label="Concealment" value={pct(g.stealth)} title={`How much harder they are to notice right now${g.coverWhy?.length ? ': ' + g.coverWhy.join(', ') : ''}`} />}
         {g.illnessResist > 0 && <Stat icon="😷" label="Illness guard" value={pct(g.illnessResist)} />}
         {g.nightVision && <Stat icon="🟢" label="Night vision" value="on" />}
         {g.light && <Stat icon="🔦" label="Light" value="carried" />}

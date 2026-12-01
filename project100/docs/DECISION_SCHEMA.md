@@ -43,6 +43,7 @@ Parameters are flat fields on the `action` object. Ids must be copied from the s
 | `follow` | `target`, `minutes` | |
 | `flee` | `target` | Runs away from a threat |
 | `wait` / `guard` | `minutes` (+ `x,y`/`target` for guard) | Guards on a watchtower see further and raise alerts |
+| `hide` | `minutes` | Moves to the best cover within ~7 tiles (forest, trees, bushes) and keeps still; much harder to spot |
 | `continue` | — | Keep doing the current task |
 | `gather` | `resource` (wood, stone, metal_ore, sulfur_ore, hq_ore, berries, herbs, wheat, scrap), `quantity` | Uses known sources; ore needs a pickaxe, high-grade ore a metal pickaxe or jackhammer; the best tool carried sets the speed |
 | `drink` / `collect_water` | — | Fresh water, a well, or a rain collector holding water; canteen needed to carry water |

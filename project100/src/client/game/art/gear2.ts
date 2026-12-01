@@ -75,14 +75,15 @@ const sling: Draw = (s) => {
 const stoneKnife: Draw = (s) => {
   shaft(s, 2, 14, 4, WOOD);
   s.p(4, 12, CORD); s.p(5, 11, CORD_SH); s.p(5, 12, CORD_SH); s.p(3, 13, CORD); // lashing
-  // knapped leaf-shaped flint blade with chipped facets
-  diag(s, -3, 12, 14, 19, (a, b) => {
-    const half = a < 0 ? 1 : a > 9 ? 1 : 2.5;
-    if (Math.abs(b - 16.5) > half + 0.6) return null;
-    return ((a + b) % 4 === 0) ? FLINT.hi : across(FLINT, b, 14, 19);
-  });
-  s.p(12, 3, FLINT.hi); s.p(13, 3, FLINT.sh); s.p(13, 2, FLINT.base);
-  s.p(8, 8, FLINT.hi); s.p(10, 6, FLINT.hi);
+  // knapped flint blade, leaf-shaped: bright chipped edge on top, darker body, narrow tip
+  for (let i = 0; i < 7; i++) {
+    const x = 6 + i, y = 10 - i;
+    s.p(x, y, (i & 1) ? FLINT.hi : '#cfc8bb');
+    s.p(x + 1, y, FLINT.base);
+    s.p(x + 1, y + 1, i < 5 ? FLINT.base : FLINT.sh);
+    if (i >= 1 && i <= 4) { s.p(x + 2, y + 1, FLINT.sh); s.p(x + 2, y + 2, i === 2 || i === 4 ? FLINT.deep : null); }
+  }
+  s.p(13, 3, FLINT.hi); s.p(13, 4, FLINT.sh); s.p(14, 3, FLINT.sh);
 };
 
 const boneSpear: Draw = (s) => {
@@ -131,7 +132,7 @@ const boneSickle: Draw = (s) => sickle(s, false);
 const metalSickle: Draw = (s) => sickle(s, true);
 
 function sickle(s: Spr, metal: boolean) {
-  const R = metal ? STEEL : BONE;
+  const R = metal ? BLADE : BONE;
   // handle
   if (metal) { shaft(s, 2, 14, 4, WOOD); s.p(4, 12, TAPE.base); s.p(5, 11, TAPE.sh); s.p(5, 12, TAPE.sh); }
   else { shaft(s, 2, 14, 4, WOOD); s.p(4, 12, CORD); s.p(5, 12, CORD_SH); }
@@ -146,7 +147,7 @@ function sickle(s: Spr, metal: boolean) {
       const ix = Math.round(cx + (r - 1) * Math.cos(t)), iy = Math.round(cy - (r - 1) * Math.sin(t));
       s.p(ix, iy, R.base);
       const jx = Math.round(cx + (r - 1.8) * Math.cos(t)), jy = Math.round(cy - (r - 1.8) * Math.sin(t));
-      if (deg < 175 && deg > 60) s.p(jx, jy, metal ? BLADE.hi : BONE.sh);
+      if (deg < 175 && deg > 60) s.p(jx, jy, metal ? SCRAPM.sh : BONE.sh);
     }
   }
   if (metal) { s.p(9, 3, RUST.base); s.p(13, 4, RUST.sh); }
@@ -170,9 +171,9 @@ function roundShield(s: Spr) {
     if (!Spr.inEll(x, y, cx, cy, r, r) || Spr.inEll(x, y, cx, cy, r - 1, r - 1)) continue;
     s.p(x, y, (x - cx) + (y - cy) < -2 ? LEATHER.hi : (x - cx) + (y - cy) > 2 ? LEATHER.sh : LEATHER.base);
   }
-  // wooden boss + lashing cross
-  s.ell(cx, cy, 1.5, 1.5, WOOD_DARK.sh); s.p(cx - 1, cy - 1, WOOD.hi); s.p(cx, cy - 1, WOOD_DARK.base); s.p(cx + 1, cy + 1, WOOD_DARK.deep);
-  s.p(cx - 3, cy, CORD); s.p(cx + 3, cy, CORD_SH); s.p(cx, cy - 3, CORD); s.p(cx, cy + 3, CORD_SH);
+  // raised boss of hardened leather + a cross-strap
+  s.hl(2, 14, cy, LEATHER.sh); s.hl(3, 13, cy + 1, LEATHER.deep);
+  s.ell(cx, cy, 1.6, 1.6, LEATHER.base); s.p(cx - 1, cy - 1, LEATHER.hi); s.p(cx, cy - 1, LEATHER.hi); s.p(cx + 1, cy + 1, LEATHER.deep); s.p(cx + 1, cy, LEATHER.sh);
 }
 
 function fishingNet(s: Spr) {
@@ -254,7 +255,7 @@ const handCannon: Draw = (s) => {
 };
 
 const musket: Draw = (s, held) => {
-  const e = held ? 3 : 0;
+  const e = held ? 2 : 0;
   // long dark barrel over a full-length stock with brass bands and a ramrod
   s.hl(5, 15 + e, 4, IRON.hi); s.hl(5, 15 + e, 5, IRON.sh); s.p(15 + e, 4, IRON.base); s.p(15 + e, 5, IRON.deep);
   s.p(14 + e, 3, BRASS.base); // front sight
@@ -325,14 +326,12 @@ const shovel: Draw = (s) => {
 const sledgehammer: Draw = (s) => {
   shaft(s, 0, 16, 10, WOOD);
   s.p(1, 14, TAPE.base); s.p(2, 14, TAPE.sh); s.p(2, 13, TAPE.hi); s.p(3, 13, TAPE.sh); // taped grip
-  // big blocky iron head across the end of the handle
-  diag(s, 4, 14, 9, 23, (a, b) => {
-    if (b === 9) return IRON.hi;
-    if (a === 4) return IRON.hi;
-    if (b === 23 || a === 14) return IRON.deep;
-    return across(IRON, b, 9, 23);
-  });
-  s.p(11, 1, '#9a948e'); s.p(9, 3, '#9a948e'); s.p(14, 6, RUST.base); s.p(12, 9, RUST.sh);
+  // big blocky iron head, square to the handle
+  s.r(8, 0, 7, 6, IRON.base);
+  s.hl(8, 14, 0, IRON.hi); s.vl(8, 0, 5, IRON.hi); s.hl(9, 14, 5, IRON.sh); s.vl(14, 1, 5, IRON.sh);
+  s.vl(15, 0, 5, IRON.deep); s.vl(7, 1, 4, IRON.sh); // striking faces
+  s.p(9, 1, '#9a948e'); s.p(10, 1, IRON.hi); s.hl(9, 13, 6, IRON.deep);
+  s.p(12, 3, RUST.base); s.p(13, 4, RUST.sh); s.p(10, 4, IRON.sh);
 };
 
 const crowbar: Draw = (s) => {
@@ -359,8 +358,6 @@ function lantern(s: Spr) {
   s.p(6, 6, '#fffbe8'); s.p(6, 7, '#fff6d0');
   s.p(7, 8, FIRE.white); s.p(8, 8, FIRE.white); s.p(7, 7, FIRE.yellow); s.p(8, 9, FIRE.orange); s.p(7, 9, FIRE.orange); s.p(8, 7, FIRE.white);
   s.r(4, 12, 8, 2, IRON.base); s.hl(4, 11, 12, IRON.hi); s.hl(4, 11, 13, IRON.sh);
-  // soft glow around the glass
-  for (const [x, y] of [[4, 6], [4, 8], [4, 10], [11, 7], [11, 9], [3, 8], [12, 8]] as [number, number][]) s.pa(x, y, '#ffd75a', 0.35);
 }
 
 const spyglass: Draw = (s) => {
@@ -402,8 +399,10 @@ function riotShield(s: Spr) {
     const streak = (x - 4) + (y - 5) === 3 || (x - 4) + (y - 5) === 4 || (x - 4) + (y - 1) === 1;
     s.pa(x, y, streak ? '#ffffff' : '#9ad6f0', streak ? 0.75 : 0.45);
   }
-  s.hl(4, 12, 11, '#e8e0cc'); s.hl(5, 11, 12, '#c8c0a8'); // white lettering band
-  s.p(6, 11, POLY.sh); s.p(8, 11, POLY.sh); s.p(10, 11, POLY.sh);
+  // handle and arm strap seen through the clear panel
+  for (let x = 6; x <= 10; x++) s.pa(x, 8, '#1c1e22', 0.7);
+  s.pa(6, 9, '#1c1e22', 0.7); s.pa(10, 9, '#1c1e22', 0.7);
+  s.hl(4, 12, 12, POLY.sh); s.hl(4, 12, 13, '#e8e0cc'); // white band at the foot
 }
 
 // ------------------------------------------------------------------ gunsmith
@@ -455,12 +454,12 @@ const flangedMace: Draw = (s) => {
   s.p(3, 13, LEATHER.base); s.p(4, 12, LEATHER.hi); s.p(4, 13, LEATHER.sh); s.p(5, 12, LEATHER.sh);
   // collar
   s.p(8, 8, HQ.sh); s.p(9, 8, HQ.base); s.p(9, 7, HQ.hi);
-  // flanged head: a core with blade-like flanges radiating out
-  s.ell(11.5, 4.5, 1.8, 1.8, HQ.base); s.p(11, 4, HQ.hi);
-  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [-1, 1]] as [number, number][]) {
-    for (let k = 2; k <= 3; k++) s.p(Math.round(11.5 + dx * k), Math.round(4.5 + dy * k), k === 3 ? HQ.sh : (dx < 0 || dy < 0 ? HQ.hi : HQ.base));
+  // flanged head: a dark core with bright high-grade flanges radiating out
+  s.ell(11.5, 4.5, 2, 2, STEEL.sh); s.p(11, 4, STEEL.base); s.p(12, 5, STEEL.deep);
+  for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [-1, 1], [1, 1], [-1, -1]] as [number, number][]) {
+    const diagF = dx !== 0 && dy !== 0;
+    for (let k = 2; k <= (diagF ? 2 : 3); k++) s.p(Math.round(11.5 + dx * k), Math.round(4.5 + dy * k), k === 3 ? HQ.sh : (dx + dy < 0 ? HQ.hi : dx + dy > 0 ? HQ.deep : HQ.base));
   }
-  s.p(12, 1, '#ffffff'); s.p(9, 4, '#ffffff'); s.p(14, 3, HQ.deep);
   s.p(14, 1, HQ.base); s.p(15, 0, HQ.hi); // spike
 };
 
@@ -484,7 +483,7 @@ const repeatingCrossbow: Draw = (s, held) => {
 };
 
 const leverRifle: Draw = (s, held) => {
-  const e = held ? 3 : 0;
+  const e = held ? 2 : 0;
   // octagon barrel over a tube magazine, walnut fore-end and stock, brass receiver, lever loop
   s.hl(9, 15 + e, 4, STEEL.hi); s.hl(9, 15 + e, 5, STEEL.sh); s.p(15 + e, 3, STEEL.base);
   s.hl(9, 14 + e, 6, BLUED.base); s.p(14 + e, 6, BLUED.deep);
@@ -500,7 +499,7 @@ const leverRifle: Draw = (s, held) => {
 };
 
 const semiAutoRifle: Draw = (s, held) => {
-  const e = held ? 3 : 0;
+  const e = held ? 2 : 0;
   // long walnut stock with a handguard, steel barrel, gas tube, short box magazine, peep sight
   s.hl(10, 15 + e, 4, STEEL.base); s.hl(10, 15 + e, 3, STEEL.hi); s.p(15 + e, 2, STEEL.sh);
   s.r(4, 5, 10 + e, 2, WALNUT.base); s.hl(4, 13 + e, 5, WALNUT.hi); s.hl(4, 13 + e, 6, WALNUT.sh);
@@ -531,7 +530,9 @@ function smokeGrenade(s: Spr, puff: boolean) {
   if (puff) {
     for (const [cx, cy, r] of [[12.5, 2, 1.6], [14.5, 4.5, 1.3], [12, 0, 1]] as [number, number, number][]) {
       for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
-        if (Spr.inEll(x, y, cx, cy, r, r) && !s.has(x, y)) s.pa(x, y, (x + y) & 1 ? '#d8d8d4' : '#b8b8b4', 0.85);
+        if (!Spr.inEll(x, y, cx, cy, r, r) || s.has(x, y)) continue;
+        const d = (x - cx) + (y - cy);
+        s.p(x, y, d < -0.8 ? '#f4f4f0' : d > 0.8 ? '#a8aaa8' : '#d4d6d2');
       }
     }
   }
@@ -573,7 +574,7 @@ function fragGrenade(s: Spr) {
 }
 
 const marksmanRifle: Draw = (s, held) => {
-  const e = held ? 3 : 0;
+  const e = held ? 2 : 0;
   // black polymer adjustable stock, tan furniture, long fluted barrel with a brake, mid scope, 10-round mag
   s.r(-e, 4, 4 + e, 3, POLY.base); s.hl(-e, 3, 4, POLY.hi); s.hl(-e, 3, 6, POLY.sh); s.vl(-e, 4, 7, POLY.deep); s.p(-e, 7, POLY.base);
   s.p(2, 7, POLY.sh); s.p(3, 7, POLY.sh);
@@ -590,13 +591,13 @@ const marksmanRifle: Draw = (s, held) => {
 };
 
 const lmg: Draw = (s, held) => {
-  const e = held ? 3 : 0;
+  const e = held ? 2 : 0;
   // heavy receiver with carry handle, long barrel with a fold-out bipod, belt box hanging underneath
   s.r(-e, 4, 4 + e, 3, POLY.base); s.hl(-e, 3, 4, POLY.hi); s.hl(-e, 3, 6, POLY.sh); s.vl(-e, 4, 7, POLY.deep);
   s.r(3, 3, 7, 4, GUNMETAL.base); s.hl(3, 9, 3, GUNMETAL.hi); s.hl(3, 9, 6, GUNMETAL.sh); s.p(5, 4, GUNMETAL.deep); s.p(8, 5, GUNMETAL.deep);
   s.hl(10, 15 + e, 4, GUNMETAL.base); s.hl(10, 15 + e, 5, GUNMETAL.sh); s.hl(10, 13 + e, 3, POLY.base);
   for (let x = 11; x <= 13 + e; x += 2) s.p(x, 3, POLY.deep);
-  s.p(15 + e, 3, GUNMETAL.base); s.r(16 + e, 3, 1, 3, GUNMETAL.deep);
+  s.r(15 + e, 3, 1, 3, GUNMETAL.deep);
   s.hl(5, 8, 1, POLY.base); s.p(5, 2, POLY.base); s.p(8, 2, POLY.base); // carry handle
   // bipod legs splayed forward
   s.line(13 + e, 6, 15 + e, 9, GUNMETAL.base); s.line(12 + e, 6, 12 + e, 9, GUNMETAL.sh);
@@ -607,13 +608,13 @@ const lmg: Draw = (s, held) => {
 };
 
 const flamethrower: Draw = (s, held) => {
-  const e = held ? 3 : 0;
+  const e = held ? 2 : 0;
   // long wand with a hooded nozzle and pilot flame, two grips, a red fuel tank slung underneath
   s.hl(3, 13 + e, 5, GUNMETAL.base); s.hl(3, 13 + e, 4, GUNMETAL.hi); s.hl(3, 13 + e, 6, GUNMETAL.sh);
   s.r(9, 3, 3, 5, POLY.base); s.hl(9, 11, 3, POLY.hi); s.p(11, 7, POLY.deep); // heat shield
-  s.r(13 + e, 3, 2, 5, GUNMETAL.sh); s.p(13 + e, 3, GUNMETAL.hi); s.p(14 + e, 5, '#1c1a1a');
+  s.r(13 + e, 3, 2, 5, GUNMETAL.sh); s.p(13 + e, 3, GUNMETAL.hi); s.p(14 + e, 5, '#1c1a1a'); s.hl(13 + e, 14 + e, 7, GUNMETAL.deep);
   // pilot flame
-  s.p(15 + e, 5, FIRE.yellow); s.p(15 + e, 4, FIRE.orange); s.p(16 + e, 5, FIRE.orange); s.p(16 + e, 4, FIRE.red); s.p(15 + e, 6, FIRE.red); s.p(17 + e, 5, FIRE.red);
+  s.p(15 + e, 5, FIRE.yellow); s.p(15 + e, 4, FIRE.orange); s.p(15 + e, 6, FIRE.red); if (held) { s.p(16 + e, 5, FIRE.orange); s.p(16 + e, 4, FIRE.red); }
   // grips
   s.r(3, 7, 2, 4, POLY.base); s.vl(3, 7, 10, POLY.hi); s.p(4, 10, POLY.deep);
   s.r(10, 8, 2, 2, POLY.base); s.p(10, 8, POLY.hi);
@@ -655,9 +656,10 @@ function flashlight(s: Spr, lit: boolean) {
   for (const [x, y] of [[11, 3], [12, 4], [13, 5], [12, 3], [13, 4]] as [number, number][]) s.p(x, y, '#fff6d0');
   s.p(12, 2, GUNMETAL.base); s.p(14, 4, GUNMETAL.base); s.p(14, 5, GUNMETAL.sh);
   if (lit) {
+    // beam fanning out to the upper-right
     for (let k = 1; k <= 3; k++) for (let j = -k; j <= k; j++) {
-      const x = 13 + k + Math.max(0, j), y = 2 - k + Math.max(0, -j) + (j > 0 ? 0 : 0);
-      s.pa(x, y + (j > 0 ? j : 0), '#fff2b0', 0.5 - k * 0.12);
+      const x = 13 + k + (j > 0 ? j : 0), y = 3 - k + (j < 0 ? -j : 0) + (j > 0 ? j : 0) - (j > 0 ? j : 0);
+      s.pa(x + (j < 0 ? -1 : 0), y + (j < 0 ? 0 : j), '#fff2b0', 0.55 - k * 0.12);
     }
   }
 }

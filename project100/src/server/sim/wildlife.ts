@@ -52,6 +52,7 @@ export function updateAnimals(sim: Simulation) {
         const a = sim.agentById.get(id)!;
         if (!a.alive) continue;
         if (sim.nearLitFire(a.x, a.y, 3) || carriesLight(a)) continue; // fire (or a torch) deters wolves
+        if (sim.cover(a).factor < 0.5 && sim.rng.chance(0.7)) continue; // well hidden: the wolf misses them
         const d = Math.hypot(a.x - an.x, a.y - an.y);
         if (d < bd) { bd = d; best = id; }
       }
