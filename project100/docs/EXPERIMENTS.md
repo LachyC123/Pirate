@@ -26,7 +26,8 @@ All settings are in the setup screen and validated by `ExperimentConfigSchema` (
 | When the AI is unavailable | pause | pause / wait / traditional fallback (labelled) |
 | Max days, victory | 0 (none), none | Ends the run automatically |
 | Sandbox | off | Enables observer interventions (always recorded) |
-| Shrinking zone | off | Battle-royale safe zone |
+| Shrinking zone | off | Battle-royale safe zone from day 1 |
+| Endgame | off | Normal play until the chosen day, then a safe zone (announced a day ahead, centred on liveable land with fresh water) closes over the chosen number of days to a radius of 14; damage outside grows as it closes. The run ends when one person or one group is left |
 | Seasons | off | Spring/summer/autumn/winter, N days each; winter nearly stops plant growth and makes nights deadly |
 | Supply drops | off | rare (every 1.5–3 days) or frequent (every 0.5–1.2 days) crates of gear, marked by red smoke visible ~55 tiles away |
 | Store prompts | on | Compressed prompts kept for auditing |

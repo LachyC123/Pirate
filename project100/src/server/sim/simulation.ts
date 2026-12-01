@@ -61,7 +61,8 @@ export class Simulation {
   nextEventId = 1;
   nextId = 1;
   weather: { kind: 'clear' | 'cloudy' | 'rain' | 'storm' | 'fog'; until: number } = { kind: 'clear', until: 360 };
-  zone: { x: number; y: number; r: number } | null = null;
+  /** Safe zone: fixed centre, radius shrinking from startR to finalR between startTick and endTick. */
+  zone: { x: number; y: number; r: number; startR?: number; finalR?: number; startTick?: number; endTick?: number; warned?: number } | null = null;
   counters: Counters = newCounters();
   ended: string | null = null;
   territory: { cell: number; w: number; h: number; owners: (string | null)[] } = { cell: 8, w: 0, h: 0, owners: [] };
@@ -94,7 +95,8 @@ export class Simulation {
     } else {
       this.agents = createAgents(config, this.world);
       for (const a of this.agents) { this.agentById.set(a.id, a); this.world.updateAgentCell(a.id, a.x, a.y); }
-      if (config.shrinkingZone) this.zone = { x: w / 2, y: h / 2, r: Math.hypot(w, h) / 2 };
+      if (config.shrinkingZone) this.zone = { x: w / 2, y: h / 2, r: Math.hypot(w, h) / 2, startR: Math.hypot(w, h) / 2, finalR: 8, startTick: 0, endTick: 8 * MINUTES_PER_DAY };
+      else if (config.endgame) this.zone = this.planEndgameZone();
       // Everyone begins knowing only where they stand.
       for (const a of this.agents) this.perceive(a, true);
     }
@@ -403,8 +405,54 @@ export class Simulation {
     }
   }
 
+  /** Picks a liveable final circle (land with fresh water near the middle of the map) for the endgame. */
+  private planEndgameZone(): NonNullable<Simulation['zone']> {
+    const { w, h } = this.world;
+    const rng = new Rng(`${this.config.seed}:endgame`);
+    let cx = w / 2, cy = h / 2;
+    // fresh water inside the final circle, so the last survivors can live there
+    for (const reach of [7, 10, 14]) {
+      let found = false;
+      for (let i = 0; i < 400 && !found; i++) {
+        const x = Math.floor(w * (0.3 + rng.next() * 0.4)), y = Math.floor(h * (0.3 + rng.next() * 0.4));
+        if (!this.world.passable(x, y) || !this.world.drinkableNear(x + 0.5, y + 0.5, reach)) continue;
+        cx = x + 0.5; cy = y + 0.5; found = true;
+      }
+      if (found) break;
+    }
+    const startR = Math.max(Math.hypot(cx, cy), Math.hypot(w - cx, cy), Math.hypot(cx, h - cy), Math.hypot(w - cx, h - cy)) + 2;
+    const startTick = Math.round(this.config.endgameStartDay * MINUTES_PER_DAY);
+    return { x: cx, y: cy, r: startR, startR, finalR: 14, startTick, endTick: startTick + Math.round(this.config.endgameDays * MINUTES_PER_DAY), warned: 0 };
+  }
+
+  zoneActive(): boolean { return !!this.zone && this.tick >= (this.zone.startTick ?? 0); }
+
   private updateZone() {
     const z = this.zone!;
+    if (z.startTick !== undefined && z.endTick !== undefined && z.startR !== undefined && z.finalR !== undefined) {
+      const left = z.startTick - this.tick;
+      const where = `around (${Math.round(z.x)},${Math.round(z.y)})`;
+      const warn = (level: number, text: string) => {
+        if ((z.warned ?? 0) >= level) return;
+        z.warned = level;
+        this.emit({ type: 'zone', text, importance: 6, actors: [], radius: -1 });
+        for (const a of this.agents) if (a.alive) { this.feedback(a, text, 'event'); this.remember(a, 'semantic', text, 7, 'witnessed'); this.trigger(a, 'zone_closing'); }
+      };
+      if (left > 0) {
+        if (left <= MINUTES_PER_DAY) warn(1, `A warning spreads: in about a day the land will start becoming deadly from the edges inward. Only a circle ${where} will stay safe, shrinking over ${this.config.endgameDays} day(s) to a radius of about ${Math.round(z.finalR)} tiles.`);
+        if (left <= 120) warn(2, `The safe zone ${where} starts closing in about two hours.`);
+        return;
+      }
+      warn(3, `The safe zone ${where} has started closing. Anyone outside it is hurt more and more the longer they stay out.`);
+      const p = Math.min(1, (this.tick - z.startTick) / Math.max(1, z.endTick - z.startTick));
+      const r = z.startR + (z.finalR - z.startR) * p;
+      if (Math.abs(r - z.r) > 0.05) z.r = r;
+      if ((this.tick - z.startTick) % (MINUTES_PER_DAY / 2) === 0 && p < 1) {
+        this.emit({ type: 'zone', text: `The safe zone has shrunk to a radius of ${Math.round(r)} tiles ${where}.`, importance: 4, actors: [], radius: -1 });
+      }
+      if (p >= 1) warn(4, `The safe zone has closed to its final size: a radius of ${Math.round(z.finalR)} tiles ${where}.`);
+      return;
+    }
     const [w, h] = [this.world.w, this.world.h];
     const day = this.tick / MINUTES_PER_DAY;
     const startR = Math.hypot(w, h) / 2;
@@ -543,7 +591,18 @@ export class Simulation {
       a.illness = Math.max(0, a.illness - 0.02);
       if (this.tick < this.diseaseUntil && this.tick % 30 === 0) this.spreadDisease(a);
     }
-    if (this.zone && Math.hypot(a.x - this.zone.x, a.y - this.zone.y) > this.zone.r) dmg += 0.15;
+    if (this.zone && this.zoneActive() && Math.hypot(a.x - this.zone.x, a.y - this.zone.y) > this.zone.r) {
+      // the longer the zone has been closing, the deadlier it is outside
+      const z = this.zone;
+      const p = z.endTick && z.startTick !== undefined ? Math.min(1, (this.tick - z.startTick) / Math.max(1, z.endTick - z.startTick)) : 0.5;
+      dmg += 0.06 + 0.18 * p;
+      // the pain of the zone wakes you and makes you think again
+      if ((this.tick + a.index) % 30 === 0) {
+        if (a.sleeping) { a.sleeping = false; a.sleepingIn = null; if (a.task?.type === 'sleep') a.task = null; }
+        this.feedback(a, `You are outside the safe zone and it is hurting you. Its centre is at (${Math.round(z.x)},${Math.round(z.y)}).`, 'event');
+        this.trigger(a, 'zone_closing');
+      }
+    }
     if (dmg > 0) {
       a.health -= dmg;
     } else if (a.satiety > 40 && a.hydration > 40 && a.cold < 50) {
@@ -551,7 +610,7 @@ export class Simulation {
       a.health = Math.min(100, a.health + (sleeping ? 0.06 : 0.02) * (nearMed ? 2 : 1));
     }
     if (a.health <= 0) {
-      const cause = a.hydration <= 0 ? 'dehydration' : a.satiety <= 0 ? 'starvation' : a.bleeding > 0 ? 'blood loss' : a.cold > 70 ? 'exposure' : a.illness > 0 ? 'illness' : this.zone ? 'the closing zone' : 'unknown causes';
+      const cause = a.hydration <= 0 ? 'dehydration' : a.satiety <= 0 ? 'starvation' : a.bleeding > 0 ? 'blood loss' : a.cold > 70 ? 'exposure' : a.illness > 0 ? 'illness' : this.zone && this.zoneActive() ? 'the closing zone' : 'unknown causes';
       this.kill(a, cause, a.bleeding > 0 ? a.lastAttackedBy : null);
       return;
     }
@@ -1024,10 +1083,14 @@ export class Simulation {
     const alive = this.agents.filter((a) => a.alive);
     if (alive.length === 0) { this.ended = 'All agents have died.'; }
     else if (this.config.maxDays > 0 && this.tick >= this.config.maxDays * MINUTES_PER_DAY) this.ended = `The configured duration of ${this.config.maxDays} days elapsed.`;
-    else if (this.config.victory === 'last_individual' && alive.length === 1) this.ended = `${alive[0].name} is the last survivor.`;
-    else if (this.config.victory === 'last_group' && alive.length > 1) {
-      const gs = new Set(alive.map((a) => a.groupId ?? 'solo:' + a.id));
-      if (gs.size === 1 && alive[0].groupId) this.ended = `${this.groups.get(alive[0].groupId!)?.name} is the only group left.`;
+    else {
+      // the endgame always ends with a last person or group standing
+      const victory = this.config.victory === 'none' && this.config.endgame && this.zoneActive() ? 'last_group' : this.config.victory;
+      if (victory === 'last_individual' && alive.length === 1) this.ended = `${alive[0].name} is the last survivor.`;
+      else if (victory === 'last_group') {
+        const gs = new Set(alive.map((a) => a.groupId ?? 'solo:' + a.id));
+        if (gs.size === 1) this.ended = alive[0].groupId ? `${this.groups.get(alive[0].groupId!)?.name} is the only group left.` : `${alive[0].name} is the last survivor.`;
+      }
     }
     if (this.ended) this.emit({ type: 'experiment_end', text: `Experiment ended: ${this.ended}`, importance: 10, actors: [], radius: -1 });
   }

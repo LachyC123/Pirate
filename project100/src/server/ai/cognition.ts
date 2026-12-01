@@ -53,7 +53,7 @@ export class Cognition {
   constructor(private sim: Simulation, private config: ExperimentConfig, spentSoFar = 0) {
     this.budget = new Budget(config.budgetUsd);
     this.budget.spent = spentSoFar;
-    this.system = systemPrompt(sim.world.w, sim.world.h, { seasons: config.seasons, seasonLengthDays: config.seasonLengthDays, supplyDrops: config.supplyDrops });
+    this.system = systemPrompt(sim.world.w, sim.world.h, { seasons: config.seasons, seasonLengthDays: config.seasonLengthDays, supplyDrops: config.supplyDrops, endgame: config.endgame && !config.shrinkingZone, endgameStartDay: config.endgameStartDay, endgameDays: config.endgameDays, shrinkingZone: config.shrinkingZone });
     this.mockRng = new Rng('mock:' + config.seed);
   }
 

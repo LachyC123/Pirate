@@ -25,6 +25,17 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
   });
   const visible = (id: string) => { const o = sim.agentById.get(id); return o && o.alive && Math.hypot(o.x - a.x, o.y - a.y) <= sim.visionRadius(a) ? o : null; };
 
+  // 0. a closing safe zone: get inside well before the edge reaches you
+  if (sim.zone) {
+    const z = sim.zone, dz = Math.hypot(a.x - z.x, a.y - z.y);
+    const left = (z.startTick ?? 0) - sim.tick;
+    const target = left > 0 ? (left < 1440 ? Math.max(z.finalR ?? 10, z.r * 0.5) : Infinity) : z.r - 4;
+    if (dz > target && !(a.task?.type === 'move_to' && a.task.data.label === 'the safe zone')) {
+      const ang = Math.atan2(a.y - z.y, a.x - z.x), rr = Math.max(2, Math.min((z.finalR ?? 10) * 0.6, target * 0.6));
+      const p = sim.world.nearestPassable(Math.round(z.x + Math.cos(ang) * rr), Math.round(z.y + Math.sin(ang) * rr), 6) ?? sim.world.nearestPassable(Math.round(z.x), Math.round(z.y), 8);
+      if (p) return d({ type: 'move_to', x: p[0], y: p[1] }, 'The safe zone is closing; get inside before it reaches me.', 'Reach the safe zone', 'anxious');
+    }
+  }
   // 1. threats
   if (a.triggers.includes('attacked') && a.lastAttackedBy && sim.tick - a.lastAttackedTick < 20) {
     const att = visible(a.lastAttackedBy);

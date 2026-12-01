@@ -82,7 +82,7 @@ export interface StatsView {
   alive: number; dead: number; factions: number; settlements: number; structures: number;
   running: boolean; speed: number; timeMode: string; blockedOnCognition: number;
   api: { requests: number; inFlight: number; queued: number; failures: number; invalid: number; inputTokens: number; outputTokens: number; costUsd: number; reservedUsd: number; budgetUsd: number; status: string; avgLatencyMs: number };
-  ended: string | null; pausedReason: string | null; zone?: { x: number; y: number; r: number } | null;
+  ended: string | null; pausedReason: string | null; zone?: { x: number; y: number; r: number; active?: boolean; startsIn?: number; finalR?: number; endsIn?: number } | null;
   sandbox: boolean; interventions: number;
   season?: { season: string; dayOfSeason: number; daysLeft: number } | null;
 }

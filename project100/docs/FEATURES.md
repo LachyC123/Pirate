@@ -65,6 +65,9 @@
 - Kill feed for deaths, fights, raids, explosions, thefts, drops and politics; auto-director camera that cuts to the most interesting action.
 - Wasteland (Rust-like) preset. Nobody is told which play style to choose.
 
+**Endgame (optional)**
+- Any preset can get a finale: normal play for N days, then a closing safe zone announced a day in advance, shown on the map with a countdown in the top bar, until one person or one group is left. Agents are told where it is and whether they are inside; nobody is told how to play it.
+
 **Packaging**
 - Single-file Windows app (`Project100.exe`, built with Node's single-executable support around the official, checksum-verified Node.js runtime) with the UI embedded; settings in `%LOCALAPPDATA%\\Project100`; opens the browser automatically; detects an already-running copy.
 - API keys entered in the browser are saved to the local settings file. Only the computer running the app can enter or change them; other devices can watch and use the controls.

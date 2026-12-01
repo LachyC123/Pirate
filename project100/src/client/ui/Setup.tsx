@@ -156,7 +156,14 @@ export function Setup() {
             <Field label="Wildlife"><select className="input" value={c.wildlife ? 'y' : 'n'} onChange={(e) => set('wildlife', e.target.value === 'y')}><option value="y">Animals (including wolves)</option><option value="n">No animals</option></select></Field>
             <Field label="Seasons" hint="Spring, summer, autumn, winter. Winter stops plant growth and makes nights deadly."><div className="row" style={{ flexWrap: 'nowrap' }}><select className="input" value={c.seasons ? 'y' : 'n'} onChange={(e) => set('seasons', e.target.value === 'y')}><option value="n">Off</option><option value="y">On</option></select>{c.seasons && <input className="input" style={{ width: 90 }} type="number" min={1} value={c.seasonLengthDays} onChange={(e) => set('seasonLengthDays', Math.max(1, num(e.target.value)))} title="Days per season" />}</div></Field>
             <Field label="Supply drops" hint="Crates of valuable gear dropped from a plane, marked by red smoke."><select className="input" value={c.supplyDrops} onChange={(e) => set('supplyDrops', e.target.value as any)}><option value="off">Off</option><option value="rare">Rare (every 1.5–3 days)</option><option value="frequent">Frequent (every 0.5–1.2 days)</option></select></Field>
-            <Field label="Shrinking safe zone"><select className="input" value={c.shrinkingZone ? 'y' : 'n'} onChange={(e) => set('shrinkingZone', e.target.value === 'y')}><option value="n">Off</option><option value="y">On (battle royale)</option></select></Field>
+            <Field label="Shrinking safe zone"><select className="input" value={c.shrinkingZone ? 'y' : 'n'} onChange={(e) => set('shrinkingZone', e.target.value === 'y')}><option value="n">Off</option><option value="y">On from day 1 (battle royale)</option></select></Field>
+            <Field label="Endgame" hint="Normal play first; then a safe zone (announced a day ahead) closes in until one person or one group is left. Gives any world a finale.">
+              <div className="row" style={{ flexWrap: 'nowrap' }}>
+                <select className="input" value={c.endgame ? 'y' : 'n'} onChange={(e) => set('endgame', e.target.value === 'y')}><option value="n">Off (open-ended)</option><option value="y">On</option></select>
+                {c.endgame && <><input className="input" style={{ width: 70 }} type="number" min={0.25} step={0.5} value={c.endgameStartDay} onChange={(e) => set('endgameStartDay', Math.max(0.25, num(e.target.value)))} title="Day the zone starts closing" aria-label="Start day" /><input className="input" style={{ width: 70 }} type="number" min={0.25} step={0.5} value={c.endgameDays} onChange={(e) => set('endgameDays', Math.max(0.25, num(e.target.value)))} title="Days it takes to close" aria-label="Days to close" /></>}
+              </div>
+              {c.endgame && <div className="dim" style={{ fontSize: 11.5 }}>Starts on day {c.endgameStartDay}, closes over {c.endgameDays} day(s).</div>}
+            </Field>
           </div>
         </div>
         <div className="box">

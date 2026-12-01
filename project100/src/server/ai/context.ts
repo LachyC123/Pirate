@@ -73,8 +73,15 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
   const prot = armorOf(a), warm = warmthOf(a);
   L(`Equipped: weapon ${a.equipped.weapon ?? 'none (bare hands)'}${ammoTxt}, body armour ${a.equipped.armor ?? 'none'}, head armour ${a.equipped.head ?? 'none'}${shield ? `, shield ${shield}` : ''}${mods.length && wd?.ammo ? `, attachments ${mods.join(', ')}` : ''}${prot > 0 ? ` (blocks ${Math.round(prot * 100)}% of damage${warm > 0.15 ? `, ${Math.round(warm * 100)}% protection from cold` : ''})` : ''}.${Object.keys(a.currency).length ? ` Recorded currency: ${Object.entries(a.currency).map(([k, v]) => `${v} ${k}`).join(', ')}.` : ''}`);
   if (sim.zone) {
-    const d = Math.hypot(a.x - sim.zone.x, a.y - sim.zone.y);
-    L(`Safe zone: centre (${r0(sim.zone.x)},${r0(sim.zone.y)}), radius ${r0(sim.zone.r)}, shrinking daily. You are ${d > sim.zone.r ? `OUTSIDE it by ${r0(d - sim.zone.r)} tiles and taking damage` : `inside it (${r0(sim.zone.r - d)} tiles from the edge)`}.`);
+    const z = sim.zone;
+    const d = Math.hypot(a.x - z.x, a.y - z.y);
+    const left = (z.startTick ?? 0) - sim.tick;
+    if (left > 0) {
+      if (left <= MINUTES_PER_DAY) L(`The safe zone starts closing in about ${left >= 120 ? `${r0(left / 60)} hours` : `${left} minutes`}: it will shrink towards (${r0(z.x)},${r0(z.y)}), ending with a radius of ${z.finalR ?? 14} tiles. You are ${r0(d)} tiles from its centre, ${dirName(z.x - a.x, z.y - a.y)}.`);
+    } else {
+      const closing = z.endTick !== undefined && sim.tick < z.endTick;
+      L(`Safe zone: centre (${r0(z.x)},${r0(z.y)}) ${dirName(z.x - a.x, z.y - a.y)} of you, radius ${r0(z.r)}${closing ? `, still shrinking towards ${z.finalR ?? 8}` : ', at its final size'}. You are ${d > z.r ? `OUTSIDE it by ${r0(d - z.r)} tiles and taking damage` : `inside it (${r0(z.r - d)} tiles from the edge)`}.`);
+    }
   }
   L();
 

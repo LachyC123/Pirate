@@ -72,7 +72,7 @@ function itemList(): string {
  * varies between experiments) so providers that support prompt caching can reuse it.
  * It describes rules and available mechanics only: no goals, no suggested strategies.
  */
-export function systemPrompt(worldW: number, worldH: number, opts: { seasons?: boolean; seasonLengthDays?: number; supplyDrops?: string } = {}): string {
+export function systemPrompt(worldW: number, worldH: number, opts: { seasons?: boolean; seasonLengthDays?: number; supplyDrops?: string; endgame?: boolean; endgameStartDay?: number; endgameDays?: number; shrinkingZone?: boolean } = {}): string {
   const recipes = recipeList();
   const structures = Object.values(STRUCTURES).map((s) => `${s.id} (${Object.entries(s.materials).map(([i, q]) => `${q} ${i}`).join(', ')}; ${s.w}x${s.h}): ${s.desc}`).join('\n- ');
   const items = itemList();
@@ -103,7 +103,9 @@ ${recipes}
 - Storage you do not own (or that does not belong to your group) can still be opened; taking from it is theft and may be seen.
 - Locks and fortification: a lock (crafted from 2 metal at a workshop) can be fitted to your house, storehouse, storage chest or gate; then only you and your group can open it. Others can still break the lock by force (noisy, takes time, tougher on stronger buildings), blow it open with a satchel charge, or destroy the structure, which spills its contents. Houses, storage, walls, gates, watchtowers, workshops, shelters and fences can be upgraded from wood to stone and then metal, which multiplies their durability.${opts.seasons ? `
 - Seasons: spring, summer, autumn and winter each last ${opts.seasonLengthDays ?? 5} days. Plants regrow fast in spring and slowly in autumn; in winter wild plants almost stop regrowing and crops do not grow, bad weather is bitterly cold even by day, and nights are deadly without fire or shelter; summer makes people thirstier.` : ''}${opts.supplyDrops && opts.supplyDrops !== 'off' ? `
-- Supply drops: from time to time a plane drops a crate of valuable supplies somewhere, marked by red smoke that can be seen from far away. Whoever reaches it first can search it.` : ''}
+- Supply drops: from time to time a plane drops a crate of valuable supplies somewhere, marked by red smoke that can be seen from far away. Whoever reaches it first can search it.` : ''}${opts.endgame ? `
+- Endgame: on day ${opts.endgameStartDay} the land starts becoming deadly from the edges inward. A safe circle, announced a day in advance, shrinks over ${opts.endgameDays} day(s) to a small area; outside it you are hurt more and more the longer it has been closing. The world ends when only one person, or the members of one group, are left alive.` : ''}${opts.shrinkingZone ? `
+- Safe zone: from the start, a safe circle in the middle of the world shrinks day by day; outside it you take damage.` : ''}
 - Sight and cover: forest, trees and bushes hide people, and keeping still or using "hide" makes you much harder to spot; walking, working and fighting give you away. Walls, rocks, cliffs and trees block line of sight. In the dark a torch, lantern or campfire makes you visible from far away. High rocky ground lets you see further. You may hear people you cannot see. An attack from someone the target cannot see lands more often and harder, and the target does not learn who it was.
 - Devices: a furnace smelts; a rain_collector slowly fills with drinkable water (faster in rain); a spike_trap is hidden from other people and badly injures the first outsider who steps on it; an auto_turret shoots anyone within 8 tiles who is not its owner, the owner's group or an ally, as long as it holds rifle_rounds or bullets (load it with "store").
 - Combat is dangerous and death is permanent. Unarmed fighting is weak; weapons, armour and numbers matter. Trees, rocks and walls give cover from arrows and bullets. Surrendering usually stops an attacker, but not always.

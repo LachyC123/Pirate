@@ -805,8 +805,15 @@ export class WorldScene extends Phaser.Scene {
     }
     if (on('danger')) {
       for (const an of s.frame?.animals ?? []) if (an.k === 'wolf') g.lineStyle(1.5, 0xff5252, 0.8).strokeCircle(an.x * TILE, an.y * TILE, 7 * TILE);
-      const z = s.stats?.zone;
-      if (z) { g.lineStyle(3, 0x40c4ff, 0.9).strokeCircle(z.x * TILE, z.y * TILE, z.r * TILE); }
+    }
+    // the safe zone is always shown once it is closing (and its target once announced)
+    const z = s.stats?.zone;
+    if (z && z.active !== false) {
+      g.lineStyle(4, 0x40c4ff, 0.95).strokeCircle(z.x * TILE, z.y * TILE, z.r * TILE);
+      g.lineStyle(10, 0x40c4ff, 0.18).strokeCircle(z.x * TILE, z.y * TILE, z.r * TILE + 6);
+    } else if (z && z.startsIn !== undefined && z.startsIn <= 1440) {
+      g.lineStyle(2, 0x40c4ff, 0.6).strokeCircle(z.x * TILE, z.y * TILE, (z.finalR ?? 10) * TILE);
+      text(z.x * TILE, z.y * TILE - (z.finalR ?? 10) * TILE - 10, 'Final safe zone', '#9be3ff', 12);
     }
     if (on('perception') && s.selected) {
       const a = this.agentSprites.get(s.selected);

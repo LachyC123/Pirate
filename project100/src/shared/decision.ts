@@ -78,7 +78,7 @@ export type Action = z.infer<typeof ActionSchema>;
 export const RECONSIDER_KEYS = [
   'task_completed', 'task_failed', 'conversation_completed', 'message_received', 'immediate_threat', 'attacked',
   'critical_hunger', 'critical_thirst', 'low_health', 'exhausted', 'new_agent_nearby', 'proposal_received',
-  'nightfall', 'morning', 'item_received', 'ally_in_danger', 'death_witnessed', 'supply_drop', 'season_change',
+  'nightfall', 'morning', 'item_received', 'ally_in_danger', 'death_witnessed', 'supply_drop', 'season_change', 'zone_closing',
 ] as const;
 
 export const DecisionSchema = z.object({

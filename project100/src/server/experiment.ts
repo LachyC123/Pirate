@@ -176,7 +176,7 @@ export class Experiment {
         avgLatencyMs: c.stats.latencyCount ? c.stats.latencySum / c.stats.latencyCount : 0,
       },
       ended: this.sim.ended, pausedReason: this.pausedReason ?? (this.cognition.unavailableReason && this.config.onUnavailable === 'wait' ? `Waiting for AI provider: ${this.cognition.unavailableReason}` : null),
-      zone: this.sim.zone, sandbox: this.config.sandbox, interventions: this.sim.interventions.length,
+      zone: this.sim.zone ? { x: this.sim.zone.x, y: this.sim.zone.y, r: this.sim.zone.r, active: this.sim.zoneActive(), startsIn: Math.max(0, (this.sim.zone.startTick ?? 0) - this.sim.tick), finalR: this.sim.zone.finalR, endsIn: Math.max(0, (this.sim.zone.endTick ?? 0) - this.sim.tick) } : null, sandbox: this.config.sandbox, interventions: this.sim.interventions.length,
       season: this.config.seasons ? seasonAt(this.sim.tick, this.config.seasonLengthDays) : null,
     };
   }

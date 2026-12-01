@@ -59,6 +59,10 @@ export const ExperimentConfigSchema = z.object({
   onUnavailable: z.enum(['pause', 'fallback_traditional', 'wait']).default('pause'),
   sandbox: z.boolean().default(false),
   shrinkingZone: z.boolean().default(false),
+  /** Endgame: after normal play, a safe zone closes in until one person or group is left. */
+  endgame: z.boolean().default(false),
+  endgameStartDay: z.number().min(0.25).max(365).default(8),
+  endgameDays: z.number().min(0.25).max(60).default(4),
   storePrompts: z.boolean().default(true),
   autosaveMinutes: z.number().min(30).max(2880).default(240),
   wildlife: z.boolean().default(true),

@@ -20,6 +20,13 @@ import { MobileObserve, MobileTopBar } from './ui/Mobile';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 
+function fmtMins(m: number) { const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`; }
+export function zoneChip(z: { r: number; active?: boolean; startsIn?: number; endsIn?: number; finalR?: number } | null | undefined) {
+  if (!z) return null;
+  if (z.active === false) return <span className="chip" title="Endgame: when the safe zone starts closing">⭕ Zone in <b>{fmtMins(z.startsIn ?? 0)}</b></span>;
+  return <span className="chip bad" title="The safe zone is closing: anyone outside is hurt">⭕ Zone <b>{Math.round(z.r)}</b> tiles{z.endsIn ? ` · final in ${fmtMins(z.endsIn)}` : ' · final'}</span>;
+}
+
 function TopBar() {
   const stats = useStore((s) => s.stats);
   const view = useStore((s) => s.view);
@@ -44,6 +51,7 @@ function TopBar() {
             <span className="chip bad" title="Permanent deaths">Dead <b>{stats.dead}</b></span>
             <span className="chip info" title="Organisations founded by agents">Factions <b>{stats.factions}</b></span>
             <span className="chip" title="Clusters of shelters and facilities">Settlements <b>{stats.settlements}</b></span>
+            {zoneChip(stats.zone)}
             {hasLLM && api && (
               <span className={`chip ${api.status === 'provider down' || api.status === 'budget reached' ? 'bad' : api.status === 'degraded' ? 'warn' : 'good'}`} title={`Requests ${api.requests} · in flight ${api.inFlight} · queued ${api.queued} · failures ${api.failures} · invalid ${api.invalid} · tokens ${api.inputTokens.toLocaleString()} in / ${api.outputTokens.toLocaleString()} out · avg latency ${(api.avgLatencyMs / 1000).toFixed(1)}s · reserved $${api.reservedUsd.toFixed(3)}`}>
                 <span className="dot" style={{ background: api.status === 'active' ? 'var(--good)' : api.status === 'idle' ? 'var(--dim)' : 'var(--bad)' }} />

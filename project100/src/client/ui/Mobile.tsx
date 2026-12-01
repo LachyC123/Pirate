@@ -32,7 +32,7 @@ export function MobileTopBar() {
         <>
           <div className="m-clock">
             <div className="clock">{stats.timeLabel.replace('Day ', 'D')}</div>
-            <div className="dim" style={{ fontSize: 11 }}>{stats.alive} alive · {stats.dead} dead · {stats.factions} groups{stats.api.requests > 0 ? ` · $${stats.api.costUsd.toFixed(2)}` : ''}</div>
+            <div className="dim" style={{ fontSize: 11 }}>{stats.alive} alive · {stats.dead} dead · {stats.factions} groups{stats.zone ? (stats.zone.active === false ? ` · zone in ${Math.round((stats.zone.startsIn ?? 0) / 60)}h` : ` · zone ${Math.round(stats.zone.r)}`) : ''}{stats.api.requests > 0 ? ` · $${stats.api.costUsd.toFixed(2)}` : ''}</div>
           </div>
           <span className="spacer" />
           <button className={`btn ${stats.running ? '' : 'primary'}`} disabled={!!stats.ended} onClick={() => control(stats.running ? 'pause' : 'resume')}>{stats.running ? '❚❚' : '▶'}</button>
