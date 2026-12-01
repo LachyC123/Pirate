@@ -40,8 +40,12 @@ export interface ArtModule {
   /**
    * Worn-armour overlay with exactly the drawCharacterSheet layout (same size, same frames
    * `${row}_${col}`): draw it on top of the body sprite with the same frame and origin.
-   * Body items: cloth_wraps leather_armor wooden_armor scrap_armor winter_coat riot_vest plate_armor.
-   * Head items: hide_hood metal_helmet riot_helmet heavy_helmet. Returns null for any other id.
+   * Body items: cloth_wraps leather_armor wooden_armor scrap_armor winter_coat riot_vest plate_armor
+   * bone_armor fur_cloak padded_jacket road_sign_vest ghillie_suit chainmail hazmat_suit tactical_vest
+   * juggernaut_armor (hazmat_suit and ghillie_suit also hood the head; ghillie strips and the fur cloak
+   * hang a little past the silhouette).
+   * Head items: hide_hood metal_helmet riot_helmet heavy_helmet bone_helmet bucket_helmet gas_mask
+   * kevlar_helmet night_vision. Returns null for any other id (every armour id in the catalogue has one).
    * `a` (the wearer's appearance) is optional; pass it for a pixel-exact fit (torso width follows
    * build, helmets cover the hair style / cap), otherwise a medium build with short hair is assumed.
    * Layer body armour first, then head armour.
@@ -51,7 +55,9 @@ export interface ArtModule {
   drawPortrait(a: Appearance, size: number): HTMLCanvasElement;
   /**
    * Small held item sprite (~14x14) drawn pointing up-right (guns point right), or null for nothing.
-   * 16x16, or 20x20 for long guns / launchers; centre the canvas on the hand in both cases.
+   * 16x16, or 20x20 for long guns / launchers / long blades and bows; centre the canvas on the hand in both
+   * cases. Every weapon and every tool with damage, gatherMul, guard, light, vision or fishMul has one.
+   * Shields are drawn face-on (held at the side), lights lit (torch, flare, lantern, flashlight).
    */
   drawHeldItem(item: string): HTMLCanvasElement | null;
   /** Sheet ANIMAL_COLS*ANIMAL_FRAME x 4*ANIMAL_FRAME for rabbit | deer | boar | wolf. */

@@ -26,4 +26,6 @@ export const art: ArtModule = {
 };
 
 export { drawArmorSheet };
+/** Catalogue items without dedicated art (icon / held sprite / armour overlay); empty when complete. */
+export { missingIcons, needsHeldSprite } from './check';
 export default art;

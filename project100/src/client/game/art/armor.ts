@@ -875,8 +875,7 @@ function finishLayer(ov: Spr, body: Spr): Spr {
 }
 
 /**
- * Armour overlay sheet for a body (`cloth_wraps leather_armor wooden_armor scrap_armor winter_coat
- * riot_vest plate_armor`) or head (`hide_hood metal_helmet riot_helmet heavy_helmet`) item, or null.
+ * Armour overlay sheet for a body (ARMOR_BODY) or head (ARMOR_HEAD) item, or null.
  * Pass the wearer's appearance for a pixel-exact fit (torso width depends on build, helmet coverage
  * on hair style / cap); without it a medium build is assumed.
  */

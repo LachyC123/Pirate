@@ -411,7 +411,7 @@ export const ICONS2: Record<string, Icon> = {
       const half = y < 4 ? 3 + (y - 2) : y > 9 ? 5 - (y - 9) : 5;
       for (let x = Math.round(8 - half); x <= Math.round(7 + half); x++) s.p(x, y, x < 6 ? R.hi : x > 10 ? R.sh : R.base);
     }
-    for (const cx of [5.5, 10]) { s.ell(cx, 6, 1.7, 1.6, '#1c2a30'); s.p(Math.round(cx - 1), 5, '#6a9aa8'); s.ell(cx, 6, 2.2, 2.1, null); }
+    for (const cx of [5.5, 10]) { s.ell(cx, 6, 1.7, 1.6, '#1c2a30'); s.p(Math.round(cx - 1), 5, '#6a9aa8'); }
     for (const cx of [5.5, 10]) for (let y = 3; y <= 9; y++) for (let x = 2; x <= 13; x++) {
       if (Spr.inEll(x, y, cx, 6, 2.3, 2.2) && !Spr.inEll(x, y, cx, 6, 1.6, 1.5)) s.p(x, y, GUNMETAL.base);
     }
@@ -695,4 +695,3 @@ export const ICONS2: Record<string, Icon> = {
 const PUFF: Ramp3 = { hi: '#e88a5e', base: '#c0603a', sh: '#8e432a', deep: '#5e2a1c' };
 const TANP: Ramp3 = { hi: '#c8b088', base: '#a89068', sh: '#7a6848', deep: '#544630' };
 
-void HQ; void BLADE; void STONE; void RED; void IRON;

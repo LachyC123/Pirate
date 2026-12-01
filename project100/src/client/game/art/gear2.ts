@@ -11,7 +11,7 @@
  * gunsmith clean steel and walnut; military dark gunmetal, black polymer and olive drab.
  */
 import { Spr, type C } from './px';
-import { WOOD, WOOD_DARK, METAL, RUST, STONE, CLOTH, FIRE, type Ramp3 } from './palette';
+import { WOOD, WOOD_DARK, METAL, RUST, STONE, FIRE, type Ramp3 } from './palette';
 import {
   LEATHER, BLADE, BONE, FLINT, CORD, CORD_SH, SCRAPM, TAPE, BLACKTAPE, STEEL, BLUED, WALNUT, GUNMETAL, POLY,
   OLIVE, HQ, GLASS, BRASS, COPPER, shaft, lump,
@@ -23,7 +23,6 @@ export const IRON: Ramp3 = { hi: '#7a7570', base: '#4f4b48', sh: '#363331', deep
 const TAN: Ramp3 = { hi: '#c4b088', base: '#9a865e', sh: '#6e5e40', deep: '#463c28' };
 const YEL: Ramp3 = { hi: '#ffe27a', base: '#e8b628', sh: '#b08414', deep: '#76560a' };
 const RED: Ramp3 = { hi: '#f07a62', base: '#c8382c', sh: '#8e2420', deep: '#5a1614' };
-const TAPE_R: Ramp3 = { hi: '#4a484a', base: BLACKTAPE, sh: '#1c1a1c', deep: '#101010' };
 
 /**
  * Paint a region expressed in diagonal coordinates: a = x - y runs along the up-right axis (+2 per
@@ -687,4 +686,3 @@ export const LONG_HELD2 = [
   'marksman_rifle', 'light_machine_gun', 'flamethrower', 'grenade_launcher',
 ];
 
-void TAPE_R; void CLOTH;
