@@ -2,7 +2,7 @@
 
 A locally hosted, top-down 2D survival world in which up to 100 autonomous agents, each driven by a real language model through your own API key, try to survive, talk, trade, organise, build, govern, fight and remember. You are the observer.
 
-Nothing is scripted. The world supplies terrain, resources, a Rust-like tech tree (98 items, from rocks and bone clubs to assault rifles and rocket launchers, all crafted from mined, smelted and salvaged resources), needs, physical actions and social mechanics (proposals, agreements, groups, votes, recorded currency). Each agent's language model decides what to do with them. If a civilization emerges, the agents chose to build it.
+Nothing is scripted. The world supplies terrain, resources, a Rust-like tech tree (209 items, from rocks, slings and bone clubs to assault rifles, flamethrowers and rocket launchers, all crafted from mined, smelted and salvaged resources), needs, physical actions and social mechanics (proposals, agreements, groups, votes, recorded currency). Each agent's language model decides what to do with them. If a civilization emerges, the agents chose to build it.
 
 ![A ruined town during an offline demo run](docs/screens/world-town.png)
 

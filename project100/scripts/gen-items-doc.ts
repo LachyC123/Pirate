@@ -19,6 +19,27 @@ const stats = (i: ItemDef) => {
   if (i.heal) p.push(`heal ${i.heal}`);
   if (i.vision) p.push(`+${i.vision} sight`);
   if (i.light) p.push('light, deters wolves');
+  if (i.ammoFamily && i.ammoFamily !== i.id) p.push(`loads as ${i.ammoFamily}`);
+  if (i.ammoMul && i.ammoMul !== 1) p.push(`dmg ×${i.ammoMul}`);
+  if (i.pierce) p.push(`pierces ${Math.round(i.pierce * 100)}% armour`);
+  if (i.structMul) p.push(`×${i.structMul} vs structures`);
+  if (i.incendiary) p.push('incendiary');
+  if (i.breakMul) p.push(`breaking ×${i.breakMul}`);
+  if (i.lockMul) p.push(`lock-breaking ×${i.lockMul}${i.id === 'lockpick' ? ', silent' : ''}`);
+  if (i.guard) p.push(`shield ${Math.round(i.guard * 100)}%`);
+  if (i.carryBonus) p.push(`+${i.carryBonus} carry`);
+  if (i.waterCap) p.push(`holds ${i.waterCap} water`);
+  if (i.bedroll) p.push('sleep outdoors sheltered');
+  if (i.fishMul) p.push(`fishing ×${i.fishMul}`);
+  if (i.stealth) p.push(`noticed at ${Math.round(i.stealth * 100)}% range`);
+  if (i.nightVision) p.push('night vision');
+  if (i.mod) p.push([i.mod.range ? `range ×${i.mod.range}` : '', i.mod.hit ? `+${Math.round(i.mod.hit * 100)}% aim` : '', i.mod.quiet ? 'quiet shots' : ''].filter(Boolean).join(', '));
+  if (i.satiety) p.push(`+${i.satiety} food`);
+  if (i.hydration) p.push(`+${i.hydration} water`);
+  if (i.energy) p.push(`+${i.energy} energy`);
+  if (i.warms) p.push(`warms ${i.warms}`);
+  if (i.illnessResist) p.push(`${Math.round(i.illnessResist * 100)}% illness protection`);
+  if (i.zone) p.push(`${i.zone.kind} cloud r${i.zone.radius}, ${i.zone.minutes} min`);
   return p.join(', ');
 };
 const table = (title: string, f: (i: ItemDef) => boolean) => {
@@ -43,15 +64,17 @@ Generated from \`src/shared/catalog.ts\` by \`scripts/gen-items-doc.ts\`. Agents
 
 A better workbench can also make everything a lower one makes. Components (pipes, springs, gears, gun frames, electronics) turn up in ruins and supply drops; all but electronics can also be made at the higher benches. Pre-collapse gear (semi-auto pistol, riot vest and helmet) is found, not made.
 
-Mechanics: body and head armour combine multiplicatively; heavy armour slows walking; warm clothing reduces cold; shotguns lose damage with distance; automatic weapons fire every minute but are less accurate; war hammers and rifle rounds partly ignore armour; molotovs burn wood-tier buildings but barely harm stone and not metal; rockets and thrown grenades splash everyone in the radius; the best tool carried is used automatically and powerful tools gather several units a minute.
+Mechanics: body armour, head armour and a carried shield combine multiplicatively; weapons fire the best ammunition of their family that you carry; carried attachments improve firearms; heavy armour slows walking; warm clothing reduces cold; shotguns lose damage with distance; automatic weapons fire every minute but are less accurate; war hammers and rifle rounds partly ignore armour; molotovs burn wood-tier buildings but barely harm stone and not metal; rockets and thrown grenades splash everyone in the radius; the best tool carried is used automatically and powerful tools gather several units a minute.
 
 ${table('Weapons', (i) => i.category === 'weapon')}
 ${table('Ammunition', (i) => i.category === 'ammo')}
 ${table('Armour and clothing', (i) => i.category === 'armor')}
-${table('Tools', (i) => i.category === 'tool')}
+${table('Tools and shields', (i) => i.category === 'tool')}
+${table('Weapon attachments', (i) => i.category === 'attachment')}
 ${table('Medical', (i) => i.category === 'medical')}
 ${table('Food and drink', (i) => i.category === 'food' || i.category === 'drink')}
-${table('Materials and components', (i) => !['weapon', 'ammo', 'armor', 'tool', 'medical', 'food', 'drink'].includes(i.category))}
+${table('Valuables', (i) => i.category === 'valuable')}
+${table('Materials and components', (i) => !['weapon', 'ammo', 'armor', 'tool', 'medical', 'food', 'drink', 'attachment', 'valuable'].includes(i.category))}
 ## Resource nodes
 
 | Node | Yields | Needs |

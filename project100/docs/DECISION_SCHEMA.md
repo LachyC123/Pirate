@@ -78,10 +78,10 @@ Parameters are flat fields on the `action` object. Ids must be copied from the s
 | `group_propose` | `kind`, `text`, `target`, `value`, `role`, `quantity` | Kinds: rule, repeal_rule, set_leader, expel, admit, assign_role, decision_rule, admission_policy, describe, rename, relation, issue_currency, grant_currency, dissolve |
 | `vote` | `proposalId`, `vote` | Resolved by the group's own decision rule |
 | `attack` | `target` (agent/animal), `mode` (until_surrender, until_dead, single) | |
-| `attack_structure` | `target` | Breaks walls, gates, anything; with a rocket launcher, fires rockets from range |
-| `throw` | `item` (molotov, pipe_grenade), `target` (agent/animal/structure) or `x,y` | Thrown up to ~6 tiles, less accurate with distance; splash damage; fire burns wooden buildings |
+| `attack_structure` | `target` | Breaks walls, gates, anything (breaking tools help); rocket and grenade launchers fire from range; incendiary and explosive rounds damage buildings |
+| `throw` | `item` (molotov, tin_bomb, pipe_grenade, incendiary_grenade, frag_grenade, smoke_grenade, flare), `target` (agent/animal/structure) or `x,y` | Thrown up to ~6 tiles, less accurate with distance; splash damage; fire burns wooden buildings; smoke hides everyone inside; flares light an area |
 | `force_open` | `target` | Breaks a lock over time; noisy, owners nearby are alerted |
-| `blast` | `target`, `item` (satchel_charge, demolition_charge) | Plants an explosive; it goes off ~8 minutes later, wrecking structures and hurting anyone within 3 tiles |
+| `blast` | `target`, `item` (satchel_charge, breaching_charge, demolition_charge) | Plants an explosive; it goes off ~8 minutes later, wrecking structures and hurting anyone within 3 tiles |
 | `surrender` | `target`, `message` | |
 
 ## Reflection schema (nightly, full-memory LLM agents)

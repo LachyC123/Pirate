@@ -48,7 +48,7 @@ export function isBuildableTile(t: number): boolean {
 
 // ---------------------------------------------------------------- items
 
-export type ItemCategory = 'food' | 'drink' | 'material' | 'medical' | 'tool' | 'weapon' | 'ammo' | 'armor' | 'valuable' | 'seed';
+export type ItemCategory = 'food' | 'drink' | 'material' | 'medical' | 'tool' | 'weapon' | 'ammo' | 'armor' | 'valuable' | 'seed' | 'attachment';
 
 export interface ItemDef {
   id: string;
@@ -89,6 +89,40 @@ export interface ItemDef {
   vision?: number;
   /** Gives light at night while carried. */
   light?: boolean;
+  /** Ammunition: which weapon ammo family it loads (defaults to its own id), damage multiplier, armour piercing 0..1, multiplier against structures, sets wood alight. */
+  ammoFamily?: string;
+  ammoMul?: number;
+  pierce?: number;
+  structMul?: number;
+  incendiary?: boolean;
+  /** Multiplier when breaking locks or structures with this in the pack. */
+  breakMul?: number;
+  /** Picks locks: multiplier on lock-breaking speed, and owners are not alerted. */
+  lockMul?: number;
+  /** Shield carried in the off hand: fraction of damage blocked. */
+  guard?: number;
+  /** Extra carrying capacity while carried (backpacks). */
+  carryBonus?: number;
+  /** Drinks of water it can hold. */
+  waterCap?: number;
+  /** Lets you sleep outdoors with some shelter (0..1 of a tent). */
+  bedroll?: number;
+  /** Fishing catch-rate multiplier. */
+  fishMul?: number;
+  /** Others see the wearer only at this fraction of their normal sight range. */
+  stealth?: number;
+  /** Removes most of the night's sight penalty. */
+  nightVision?: boolean;
+  /** Weapon attachment: applies to the equipped firearm/bow while carried. */
+  mod?: { range?: number; hit?: number; quiet?: boolean };
+  /** Restores energy when consumed. */
+  energy?: number;
+  /** Reduces cold when consumed (hot food and drink). */
+  warms?: number;
+  /** 0..1 protection against catching illness. */
+  illnessResist?: number;
+  /** Thrown effect area instead of an explosion. */
+  zone?: { kind: 'smoke' | 'flare'; radius: number; minutes: number };
   desc: string;
 }
 
@@ -115,15 +149,15 @@ export const ITEMS: Record<string, ItemDef> = Object.fromEntries([
   I({ id: 'seeds', name: 'Seeds', category: 'seed', weight: 0.1, value: 2, desc: 'Plant on a farm plot.' }),
   I({ id: 'bandage', name: 'Bandage', category: 'medical', weight: 0.1, value: 4, heal: 8, stopsBleeding: true, desc: 'Stops bleeding.' }),
   I({ id: 'medicine', name: 'Medicine', category: 'medical', weight: 0.1, value: 12, heal: 20, curesIllness: true, desc: 'Cures illness and speeds healing.' }),
-  I({ id: 'canteen', name: 'Canteen', category: 'tool', weight: 0.4, value: 4, desc: 'Lets you carry up to 4 drinks of water.' }),
-  I({ id: 'axe', name: 'Stone axe', category: 'tool', weight: 2, value: 8, damage: 10, range: 1.3, toolFor: ['wood'], tier: 0, gatherMul: { wood: 2 }, desc: 'Doubles wood gathering. Usable as a weapon.' }),
-  I({ id: 'pickaxe', name: 'Stone pickaxe', category: 'tool', weight: 2.5, value: 8, damage: 9, range: 1.3, toolFor: ['stone', 'metal_ore', 'sulfur_ore'], tier: 0, gatherMul: { stone: 2, metal_ore: 1, sulfur_ore: 1 }, desc: 'Needed to mine metal and sulfur ore; doubles stone gathering.' }),
-  I({ id: 'fishing_rod', name: 'Fishing rod', category: 'tool', weight: 1, value: 5, toolFor: ['fish'], tier: 0, desc: 'Greatly improves fishing.' }),
-  I({ id: 'hammer', name: 'Hammer', category: 'tool', weight: 1.5, value: 6, damage: 7, range: 1.2, toolFor: ['build'], tier: 1, desc: 'Speeds up construction.' }),
+  I({ id: 'canteen', name: 'Canteen', category: 'tool', weight: 0.4, value: 4, waterCap: 4, desc: 'Lets you carry up to 4 drinks of water.' }),
+  I({ id: 'axe', name: 'Stone axe', category: 'tool', weight: 2, value: 8, damage: 10, range: 1.3, toolFor: ['wood'], tier: 0, gatherMul: { wood: 2 }, breakMul: 2, desc: 'Doubles wood gathering. Usable as a weapon.' }),
+  I({ id: 'pickaxe', name: 'Stone pickaxe', category: 'tool', weight: 2.5, value: 8, damage: 9, range: 1.3, toolFor: ['stone', 'metal_ore', 'sulfur_ore'], tier: 0, gatherMul: { stone: 2, metal_ore: 1, sulfur_ore: 1 }, breakMul: 2, desc: 'Needed to mine metal and sulfur ore; doubles stone gathering.' }),
+  I({ id: 'fishing_rod', name: 'Fishing rod', category: 'tool', weight: 1, value: 5, toolFor: ['fish'], tier: 0, fishMul: 5, desc: 'Greatly improves fishing.' }),
+  I({ id: 'hammer', name: 'Hammer', category: 'tool', weight: 1.5, value: 6, damage: 7, range: 1.2, toolFor: ['build'], tier: 1, breakMul: 2, desc: 'Speeds up construction.' }),
   I({ id: 'hoe', name: 'Hoe', category: 'tool', weight: 1.5, value: 5, toolFor: ['farm'], tier: 1, desc: 'Improves harvests.' }),
   I({ id: 'knife', name: 'Knife', category: 'weapon', weight: 0.4, value: 6, damage: 8, range: 1.2, toolFor: ['hunt'], tier: 1, desc: 'Butchering and close combat.' }),
   I({ id: 'club', name: 'Club', category: 'weapon', weight: 1.5, value: 2, damage: 8, range: 1.3, tier: 0, desc: 'A heavy stick.' }),
-  I({ id: 'spear', name: 'Spear', category: 'weapon', weight: 1.5, value: 5, damage: 12, range: 1.8, toolFor: ['hunt', 'fish'], tier: 0, desc: 'Reach weapon, also used for hunting.' }),
+  I({ id: 'spear', name: 'Spear', category: 'weapon', weight: 1.5, value: 5, damage: 12, range: 1.8, toolFor: ['hunt', 'fish'], tier: 0, fishMul: 2.5, desc: 'Reach weapon, also used for hunting.' }),
   I({ id: 'sword', name: 'Sword', category: 'weapon', weight: 2, value: 18, damage: 17, range: 1.4, tier: 2, desc: 'Forged metal blade.' }),
   I({ id: 'bow', name: 'Bow', category: 'weapon', weight: 1, value: 10, damage: 12, range: 7, ammo: 'arrows', toolFor: ['hunt'], cooldown: 3, tier: 0, desc: 'Ranged weapon. Needs arrows.' }),
   I({ id: 'arrows', name: 'Arrows', category: 'ammo', weight: 0.05, value: 1, desc: 'Ammunition for bows and crossbows.' }),
@@ -159,8 +193,8 @@ export const ITEMS: Record<string, ItemDef> = Object.fromEntries([
   I({ id: 'cloth_wraps', name: 'Cloth wraps', category: 'armor', weight: 1, value: 3, armor: 0.08, slot: 'body', warmth: 0.2, tier: 0, desc: 'Layered cloth. A little protection and warmth.' }),
   I({ id: 'hide_hood', name: 'Hide hood', category: 'armor', weight: 0.5, value: 3, armor: 0.05, slot: 'head', warmth: 0.15, tier: 0, desc: 'Leather hood.' }),
   // ---------------------------------------------------------------- salvage (tier 1)
-  I({ id: 'metal_axe', name: 'Metal axe', category: 'tool', weight: 2.2, value: 14, damage: 13, range: 1.3, toolFor: ['wood'], tier: 1, gatherMul: { wood: 3 }, desc: 'Triples wood gathering.' }),
-  I({ id: 'metal_pickaxe', name: 'Metal pickaxe', category: 'tool', weight: 2.8, value: 14, damage: 12, range: 1.3, toolFor: ['stone', 'metal_ore', 'sulfur_ore', 'hq_ore'], tier: 1, gatherMul: { stone: 3, metal_ore: 2, sulfur_ore: 2, hq_ore: 1 }, desc: 'Mines faster and can mine high-grade ore.' }),
+  I({ id: 'metal_axe', name: 'Metal axe', category: 'tool', weight: 2.2, value: 14, damage: 13, range: 1.3, toolFor: ['wood'], tier: 1, gatherMul: { wood: 3 }, breakMul: 2, desc: 'Triples wood gathering.' }),
+  I({ id: 'metal_pickaxe', name: 'Metal pickaxe', category: 'tool', weight: 2.8, value: 14, damage: 12, range: 1.3, toolFor: ['stone', 'metal_ore', 'sulfur_ore', 'hq_ore'], tier: 1, gatherMul: { stone: 3, metal_ore: 2, sulfur_ore: 2, hq_ore: 1 }, breakMul: 2, desc: 'Mines faster and can mine high-grade ore.' }),
   I({ id: 'machete', name: 'Machete', category: 'weapon', weight: 1, value: 10, damage: 13, range: 1.3, tier: 1, desc: 'Long salvaged blade.' }),
   I({ id: 'crossbow', name: 'Crossbow', category: 'weapon', weight: 2.5, value: 18, damage: 20, range: 8, ammo: 'arrows', cooldown: 5, tier: 1, desc: 'Powerful but slow to reload. Uses arrows.' }),
   I({ id: 'pipe_pistol', name: 'Pipe pistol', category: 'weapon', weight: 1.5, value: 15, damage: 18, range: 6, ammo: 'bullets', cooldown: 3, tier: 1, desc: 'Crude homemade pistol.' }),
@@ -174,7 +208,7 @@ export const ITEMS: Record<string, ItemDef> = Object.fromEntries([
   I({ id: 'medkit', name: 'Medkit', category: 'medical', weight: 0.5, value: 25, heal: 50, stopsBleeding: true, curesIllness: true, tier: 1, desc: 'Full treatment: stops bleeding, cures illness, heals a lot.' }),
   I({ id: 'dried_meat', name: 'Dried meat', category: 'food', weight: 0.3, value: 8, satiety: 30, desc: 'Light, filling and keeps forever.' }),
   // ---------------------------------------------------------------- gunsmith (tier 2)
-  I({ id: 'war_hammer', name: 'War hammer', category: 'weapon', weight: 3.5, value: 22, damage: 24, range: 1.4, cooldown: 3, tier: 2, desc: 'Heavy and slow; crushes armour.' }),
+  I({ id: 'war_hammer', name: 'War hammer', category: 'weapon', weight: 3.5, value: 22, damage: 24, range: 1.4, cooldown: 3, tier: 2, pierce: 0.4, breakMul: 3, desc: 'Heavy and slow; crushes armour.' }),
   I({ id: 'compound_bow', name: 'Compound bow', category: 'weapon', weight: 1.5, value: 22, damage: 18, range: 10, ammo: 'arrows', cooldown: 3, tier: 2, desc: 'Strong, accurate bow. Uses arrows.' }),
   I({ id: 'revolver', name: 'Revolver', category: 'weapon', weight: 1.3, value: 30, damage: 25, range: 8, ammo: 'bullets', cooldown: 2, tier: 2, desc: 'Reliable six-shooter.' }),
   I({ id: 'double_barrel', name: 'Double-barrel shotgun', category: 'weapon', weight: 3, value: 32, damage: 48, range: 4, ammo: 'shells', cooldown: 3, tier: 2, desc: 'Two shells, huge damage at close range.' }),
@@ -183,7 +217,7 @@ export const ITEMS: Record<string, ItemDef> = Object.fromEntries([
   I({ id: 'plate_armor', name: 'Plate armour', category: 'armor', weight: 9, value: 60, armor: 0.5, slot: 'body', slow: 0.85, tier: 2, desc: 'High-grade metal plates. Halves damage; slows you down.' }),
   I({ id: 'heavy_helmet', name: 'Heavy helmet', category: 'armor', weight: 2.5, value: 35, armor: 0.28, slot: 'head', slow: 0.97, tier: 2, desc: 'Full-face high-grade helmet.' }),
   I({ id: 'riot_helmet', name: 'Riot helmet', category: 'armor', weight: 1.5, value: 25, armor: 0.2, slot: 'head', tier: 2, desc: 'Pre-collapse riot helmet. Found, not made.' }),
-  I({ id: 'rifle_rounds', name: 'Rifle rounds', category: 'ammo', weight: 0.04, value: 5, desc: 'Ammunition for rifles.' }),
+  I({ id: 'rifle_rounds', name: 'Rifle rounds', category: 'ammo', weight: 0.04, value: 5, pierce: 0.2, desc: 'Ammunition for rifles.' }),
   I({ id: 'syringe', name: 'Medical syringe', category: 'medical', weight: 0.1, value: 20, heal: 35, stopsBleeding: true, tier: 2, desc: 'Fast emergency healing.' }),
   I({ id: 'binoculars', name: 'Binoculars', category: 'tool', weight: 0.6, value: 25, vision: 6, tier: 2, desc: 'See much further while carried.' }),
   // ---------------------------------------------------------------- military (tier 3)
@@ -194,8 +228,130 @@ export const ITEMS: Record<string, ItemDef> = Object.fromEntries([
   I({ id: 'rocket_launcher', name: 'Rocket launcher', category: 'weapon', weight: 6, value: 150, damage: 0, range: 10, ammo: 'rockets', cooldown: 6, explosive: { agent: 80, structure: 300, radius: 2.5 }, tier: 3, desc: 'Fires rockets that devastate structures and anyone near the blast.' }),
   I({ id: 'rockets', name: 'Rocket', category: 'ammo', weight: 1.5, value: 30, desc: 'Ammunition for the rocket launcher.' }),
   I({ id: 'demolition_charge', name: 'Demolition charge', category: 'weapon', weight: 3, value: 90, explosive: { agent: 70, structure: 900, radius: 3 }, tier: 3, desc: 'Planted with "blast". Levels almost any structure.' }),
-  I({ id: 'chainsaw', name: 'Chainsaw', category: 'tool', weight: 4, value: 60, damage: 16, range: 1.3, toolFor: ['wood'], tier: 3, gatherMul: { wood: 5 }, desc: 'Cuts wood five times faster.' }),
-  I({ id: 'jackhammer', name: 'Jackhammer', category: 'tool', weight: 5, value: 60, damage: 12, range: 1.2, toolFor: ['stone', 'metal_ore', 'sulfur_ore', 'hq_ore'], tier: 3, gatherMul: { stone: 5, metal_ore: 4, sulfur_ore: 4, hq_ore: 3 }, desc: 'Mines five times faster.' }),
+  I({ id: 'chainsaw', name: 'Chainsaw', category: 'tool', weight: 4, value: 60, damage: 16, range: 1.3, toolFor: ['wood'], tier: 3, gatherMul: { wood: 5 }, breakMul: 4, desc: 'Cuts wood five times faster.' }),
+  I({ id: 'jackhammer', name: 'Jackhammer', category: 'tool', weight: 5, value: 60, damage: 12, range: 1.2, toolFor: ['stone', 'metal_ore', 'sulfur_ore', 'hq_ore'], tier: 3, gatherMul: { stone: 5, metal_ore: 4, sulfur_ore: 4, hq_ore: 3 }, breakMul: 4, desc: 'Mines five times faster.' }),
+  // ================================================================ expansion II
+  // ---------------------------------------------------------------- materials & components
+  I({ id: 'rope', name: 'Rope', category: 'material', weight: 0.4, value: 3, desc: 'Braided cloth. Bows, traps, gear.' }),
+  I({ id: 'tarp', name: 'Tarp', category: 'material', weight: 1, value: 5, desc: 'Waterproof sheet. Backpacks, bedrolls, collectors.' }),
+  I({ id: 'nails', name: 'Nails', category: 'ammo', weight: 0.02, value: 1, desc: 'Building fasteners; also nail-gun ammunition.' }),
+  I({ id: 'resin', name: 'Pine resin', category: 'material', weight: 0.2, value: 2, desc: 'Sticky sap, sometimes found while cutting pines. Glue and torches.' }),
+  I({ id: 'sheet_metal', name: 'Sheet metal', category: 'material', weight: 2, value: 8, desc: 'Hammered plates for armour and shields.' }),
+  I({ id: 'metal_blade', name: 'Metal blade', category: 'material', weight: 0.6, value: 6, desc: 'Forged blade blank for knives, cleavers and swords.' }),
+  I({ id: 'rifle_barrel', name: 'Rifle barrel', category: 'material', weight: 1.2, value: 25, desc: 'Precision barrel for rifles.' }),
+  I({ id: 'lens', name: 'Glass lens', category: 'material', weight: 0.1, value: 12, desc: 'Optics for scopes, spyglasses and lamps. Salvaged.' }),
+  I({ id: 'battery', name: 'Battery', category: 'material', weight: 0.4, value: 15, desc: 'Stored power for lights, optics and turrets.' }),
+  I({ id: 'sewing_kit', name: 'Sewing kit', category: 'material', weight: 0.2, value: 6, desc: 'Needles and thread for clothing and sutures.' }),
+  I({ id: 'propane_tank', name: 'Propane tank', category: 'material', weight: 3, value: 20, desc: 'Pressurised fuel. Salvaged; flamethrowers and bombs.' }),
+  I({ id: 'duct_tape', name: 'Duct tape', category: 'material', weight: 0.2, value: 5, desc: 'Holds salvage together. Found in ruins.' }),
+  // ---------------------------------------------------------------- valuables
+  I({ id: 'pocket_watch', name: 'Pocket watch', category: 'valuable', weight: 0.1, value: 25, desc: 'A pre-collapse heirloom. Worth trading.' }),
+  I({ id: 'silver_ring', name: 'Silver ring', category: 'valuable', weight: 0.02, value: 20, desc: 'Small and valuable.' }),
+  I({ id: 'gold_bar', name: 'Gold bar', category: 'valuable', weight: 1, value: 120, desc: 'Heavy, rare and precious.' }),
+  // ---------------------------------------------------------------- ammunition variants
+  I({ id: 'bone_arrows', name: 'Bone arrows', category: 'ammo', weight: 0.05, value: 1, ammoFamily: 'arrows', ammoMul: 0.85, desc: 'Cheap arrows tipped with bone.' }),
+  I({ id: 'fire_arrows', name: 'Fire arrows', category: 'ammo', weight: 0.06, value: 3, ammoFamily: 'arrows', ammoMul: 1.1, incendiary: true, structMul: 6, desc: 'Burning arrows. Set wooden buildings alight.' }),
+  I({ id: 'hv_arrows', name: 'High-velocity arrows', category: 'ammo', weight: 0.04, value: 3, ammoFamily: 'arrows', ammoMul: 1.15, pierce: 0.2, desc: 'Metal-tipped, lighter and harder-hitting.' }),
+  I({ id: 'handmade_shells', name: 'Handmade shells', category: 'ammo', weight: 0.05, value: 1, ammoFamily: 'shells', ammoMul: 0.7, desc: 'Cheap shells packed with stone shot.' }),
+  I({ id: 'slug_shells', name: 'Slug shells', category: 'ammo', weight: 0.06, value: 5, ammoFamily: 'shells', ammoMul: 1.0, pierce: 0.25, desc: 'Single heavy slug: keeps its power at range.' }),
+  I({ id: 'hv_pistol_rounds', name: 'High-velocity pistol rounds', category: 'ammo', weight: 0.02, value: 4, ammoFamily: 'bullets', ammoMul: 1.1, pierce: 0.25, desc: 'Armour-piercing pistol ammunition.' }),
+  I({ id: 'incendiary_pistol_rounds', name: 'Incendiary pistol rounds', category: 'ammo', weight: 0.02, value: 4, ammoFamily: 'bullets', ammoMul: 1.0, incendiary: true, structMul: 4, desc: 'Burning rounds. Cause bleeding and set wood alight.' }),
+  I({ id: 'incendiary_rifle_rounds', name: 'Incendiary rifle rounds', category: 'ammo', weight: 0.04, value: 6, ammoFamily: 'rifle_rounds', ammoMul: 1.0, pierce: 0.2, incendiary: true, structMul: 5, desc: 'Burning rifle rounds.' }),
+  I({ id: 'explosive_rifle_rounds', name: 'Explosive rifle rounds', category: 'ammo', weight: 0.05, value: 10, ammoFamily: 'rifle_rounds', ammoMul: 1.1, pierce: 0.2, structMul: 15, desc: 'Tiny charges: chew through walls and doors.' }),
+  I({ id: 'launcher_grenade', name: 'Launcher grenade', category: 'ammo', weight: 0.4, value: 12, desc: 'Ammunition for the grenade launcher.' }),
+  // ---------------------------------------------------------------- weapons
+  I({ id: 'sling', name: 'Sling', category: 'weapon', weight: 0.2, value: 2, damage: 7, range: 6, ammo: 'stone', cooldown: 3, tier: 0, desc: 'Hurls stones. Uses stone as ammunition.' }),
+  I({ id: 'stone_knife', name: 'Stone knife', category: 'weapon', weight: 0.3, value: 2, damage: 6, range: 1.2, toolFor: ['hunt'], cooldown: 1, tier: 0, desc: 'Knapped flint blade. Quick strikes.' }),
+  I({ id: 'bone_spear', name: 'Bone spear', category: 'weapon', weight: 1.4, value: 4, damage: 14, range: 1.8, toolFor: ['hunt', 'fish'], fishMul: 2.5, tier: 0, desc: 'Spear tipped with sharpened bone.' }),
+  I({ id: 'pitchfork', name: 'Pitchfork', category: 'weapon', weight: 2, value: 5, damage: 13, range: 1.9, tier: 0, gatherMul: { wheat: 1.5 }, desc: 'Farm tool with reach.' }),
+  I({ id: 'stone_mace', name: 'Stone mace', category: 'weapon', weight: 2.5, value: 5, damage: 13, range: 1.3, cooldown: 3, pierce: 0.2, breakMul: 2, tier: 0, desc: 'A heavy stone on a haft.' }),
+  I({ id: 'longbow', name: 'Longbow', category: 'weapon', weight: 1.4, value: 14, damage: 16, range: 9, ammo: 'arrows', cooldown: 4, tier: 1, desc: 'Tall bow: range and power, slow to draw.' }),
+  I({ id: 'cleaver', name: 'Cleaver', category: 'weapon', weight: 1, value: 9, damage: 12, range: 1.2, cooldown: 2, toolFor: ['hunt'], tier: 1, desc: 'Heavy chopping blade.' }),
+  I({ id: 'spiked_club', name: 'Spiked club', category: 'weapon', weight: 2, value: 7, damage: 14, range: 1.3, tier: 1, desc: 'A club bristling with nails.' }),
+  I({ id: 'nailgun', name: 'Nail gun', category: 'weapon', weight: 2, value: 18, damage: 11, range: 5, ammo: 'nails', cooldown: 1, tier: 1, desc: 'Salvaged tool turned weapon. Fast, short range.' }),
+  I({ id: 'hand_cannon', name: 'Hand cannon', category: 'weapon', weight: 3, value: 16, damage: 34, range: 4, ammo: 'shells', cooldown: 6, tier: 1, desc: 'Crude black-powder tube. Devastating, slow to reload.' }),
+  I({ id: 'musket', name: 'Musket', category: 'weapon', weight: 4, value: 20, damage: 30, range: 9, ammo: 'bullets', cooldown: 6, tier: 1, desc: 'Muzzle-loader. Long reload.' }),
+  I({ id: 'tin_bomb', name: 'Tin-can bomb', category: 'weapon', weight: 0.5, value: 5, throwable: true, explosive: { agent: 30, structure: 45, radius: 2 }, tier: 1, desc: 'Gunpowder in a tin. Thrown (action "throw"); short fuse.' }),
+  I({ id: 'flare', name: 'Flare', category: 'weapon', weight: 0.3, value: 4, throwable: true, zone: { kind: 'flare', radius: 7, minutes: 30 }, light: true, tier: 1, desc: 'Thrown: lights a wide area for half an hour; everyone there can be seen.' }),
+  I({ id: 'combat_knife', name: 'Combat knife', category: 'weapon', weight: 0.4, value: 14, damage: 13, range: 1.2, cooldown: 1, toolFor: ['hunt'], tier: 2, desc: 'Balanced steel knife. Very fast.' }),
+  I({ id: 'longsword', name: 'Longsword', category: 'weapon', weight: 2.5, value: 30, damage: 22, range: 1.6, cooldown: 2, tier: 2, desc: 'Two-handed steel sword.' }),
+  I({ id: 'battle_axe', name: 'Battle axe', category: 'weapon', weight: 3, value: 26, damage: 24, range: 1.4, cooldown: 3, gatherMul: { wood: 2.5 }, breakMul: 3, tier: 2, desc: 'Brutal war axe; also chops wood.' }),
+  I({ id: 'mace', name: 'Flanged mace', category: 'weapon', weight: 3, value: 24, damage: 20, range: 1.3, cooldown: 2, pierce: 0.45, breakMul: 3, tier: 2, desc: 'High-grade flanges that crush armour.' }),
+  I({ id: 'repeating_crossbow', name: 'Repeating crossbow', category: 'weapon', weight: 3, value: 30, damage: 15, range: 8, ammo: 'arrows', cooldown: 2, tier: 2, desc: 'Magazine-fed crossbow.' }),
+  I({ id: 'lever_rifle', name: 'Lever-action rifle', category: 'weapon', weight: 3.5, value: 45, damage: 34, range: 11, ammo: 'rifle_rounds', cooldown: 3, tier: 2, desc: 'Quick-cycling hunting rifle.' }),
+  I({ id: 'semi_auto_rifle', name: 'Semi-automatic rifle', category: 'weapon', weight: 4, value: 60, damage: 30, range: 12, ammo: 'rifle_rounds', cooldown: 2, tier: 2, desc: 'Reliable self-loading rifle.' }),
+  I({ id: 'smoke_grenade', name: 'Smoke grenade', category: 'weapon', weight: 0.5, value: 10, throwable: true, zone: { kind: 'smoke', radius: 4, minutes: 20 }, tier: 2, desc: 'Thrown: a thick cloud that blocks sight and spoils aim for twenty minutes.' }),
+  I({ id: 'incendiary_grenade', name: 'Incendiary grenade', category: 'weapon', weight: 0.7, value: 16, throwable: true, explosive: { agent: 35, structure: 120, radius: 2.5, fire: true }, tier: 2, desc: 'Thrown fire grenade. Burns wood buildings hard.' }),
+  I({ id: 'breaching_charge', name: 'Breaching charge', category: 'weapon', weight: 1.5, value: 40, explosive: { agent: 30, structure: 520, radius: 1.5 }, tier: 2, desc: 'Shaped charge planted with "blast": wrecks one target with little splash.' }),
+  I({ id: 'frag_grenade', name: 'Frag grenade', category: 'weapon', weight: 0.6, value: 30, throwable: true, explosive: { agent: 75, structure: 80, radius: 3 }, tier: 3, desc: 'Military fragmentation grenade.' }),
+  I({ id: 'marksman_rifle', name: 'Marksman rifle', category: 'weapon', weight: 4, value: 100, damage: 48, range: 14, ammo: 'rifle_rounds', cooldown: 3, tier: 3, desc: 'Precise semi-automatic long rifle.' }),
+  I({ id: 'light_machine_gun', name: 'Light machine gun', category: 'weapon', weight: 8, value: 140, damage: 25, range: 11, ammo: 'rifle_rounds', cooldown: 1, slow: 0.9, tier: 3, desc: 'Sustained automatic fire. Heavy.' }),
+  I({ id: 'flamethrower', name: 'Flamethrower', category: 'weapon', weight: 7, value: 90, damage: 16, range: 3.5, ammo: 'low_grade_fuel', cooldown: 1, incendiary: true, structMul: 12, slow: 0.92, tier: 3, desc: 'Sprays burning fuel: horrific at close range, burns wooden buildings.' }),
+  I({ id: 'grenade_launcher', name: 'Grenade launcher', category: 'weapon', weight: 5, value: 130, damage: 0, range: 9, ammo: 'launcher_grenade', cooldown: 4, explosive: { agent: 55, structure: 110, radius: 2.5 }, tier: 3, desc: 'Lobs explosive grenades.' }),
+  // ---------------------------------------------------------------- armour & clothing
+  I({ id: 'bone_armor', name: 'Bone armour', category: 'armor', weight: 4, value: 6, armor: 0.18, slot: 'body', slow: 0.96, tier: 0, desc: 'Ribs and plates of bone lashed together.' }),
+  I({ id: 'bone_helmet', name: 'Bone helmet', category: 'armor', weight: 1, value: 4, armor: 0.1, slot: 'head', tier: 0, desc: 'A skull cap of bone.' }),
+  I({ id: 'fur_cloak', name: 'Fur cloak', category: 'armor', weight: 2, value: 8, armor: 0.06, slot: 'body', warmth: 0.5, tier: 0, desc: 'Heavy hide with the fur on. Warm.' }),
+  I({ id: 'padded_jacket', name: 'Padded jacket', category: 'armor', weight: 2, value: 10, armor: 0.15, slot: 'body', warmth: 0.4, tier: 1, desc: 'Quilted cloth: some protection, good warmth.' }),
+  I({ id: 'bucket_helmet', name: 'Bucket helmet', category: 'armor', weight: 1, value: 5, armor: 0.12, slot: 'head', tier: 1, desc: 'A dented bucket with eye holes.' }),
+  I({ id: 'road_sign_vest', name: 'Road-sign vest', category: 'armor', weight: 5, value: 22, armor: 0.32, slot: 'body', slow: 0.95, tier: 1, desc: 'Old road signs bolted into a vest.' }),
+  I({ id: 'ghillie_suit', name: 'Ghillie suit', category: 'armor', weight: 2, value: 25, armor: 0.04, slot: 'body', stealth: 0.45, warmth: 0.15, tier: 1, desc: 'Camouflage of cloth and leaves: others notice you only at less than half their normal range.' }),
+  I({ id: 'chainmail', name: 'Chainmail', category: 'armor', weight: 7, value: 40, armor: 0.4, slot: 'body', slow: 0.93, tier: 2, desc: 'Riveted metal rings.' }),
+  I({ id: 'gas_mask', name: 'Gas mask', category: 'armor', weight: 0.8, value: 20, armor: 0.04, slot: 'head', illnessResist: 0.75, tier: 2, desc: 'Filters the air: protects against catching illness.' }),
+  I({ id: 'hazmat_suit', name: 'Hazmat suit', category: 'armor', weight: 3, value: 35, armor: 0.18, slot: 'body', warmth: 0.35, illnessResist: 0.85, tier: 2, desc: 'Sealed protective suit.' }),
+  I({ id: 'tactical_vest', name: 'Tactical vest', category: 'armor', weight: 4, value: 90, armor: 0.45, slot: 'body', tier: 3, desc: 'Military plate carrier. Light for its protection. Found, not made.' }),
+  I({ id: 'kevlar_helmet', name: 'Combat helmet', category: 'armor', weight: 1.5, value: 60, armor: 0.3, slot: 'head', tier: 3, desc: 'Military ballistic helmet. Found, not made.' }),
+  I({ id: 'juggernaut_armor', name: 'Heavy plate suit', category: 'armor', weight: 14, value: 150, armor: 0.62, slot: 'body', slow: 0.72, tier: 3, desc: 'Head-to-toe high-grade plate. Nearly bulletproof, painfully slow.' }),
+  I({ id: 'night_vision', name: 'Night-vision goggles', category: 'armor', weight: 0.8, value: 80, armor: 0.02, slot: 'head', nightVision: true, tier: 3, desc: 'See in the dark almost as by day. Needs no torch.' }),
+  // ---------------------------------------------------------------- shields (carried)
+  I({ id: 'wooden_shield', name: 'Wooden shield', category: 'tool', weight: 3, value: 5, guard: 0.12, slow: 0.97, tier: 0, desc: 'Carried: blocks some blows and arrows.' }),
+  I({ id: 'scrap_shield', name: 'Scrap shield', category: 'tool', weight: 4.5, value: 14, guard: 0.18, slow: 0.95, tier: 1, desc: 'Carried: hammered sheet-metal shield.' }),
+  I({ id: 'riot_shield', name: 'Riot shield', category: 'tool', weight: 4, value: 40, guard: 0.26, slow: 0.95, tier: 2, desc: 'Carried: transparent ballistic shield.' }),
+  // ---------------------------------------------------------------- tools
+  I({ id: 'bone_sickle', name: 'Bone sickle', category: 'tool', weight: 0.5, value: 3, gatherMul: { berries: 1.5, herbs: 1.5, wheat: 2 }, tier: 0, desc: 'Faster foraging and harvesting.' }),
+  I({ id: 'gourd', name: 'Water gourd', category: 'tool', weight: 0.3, value: 2, waterCap: 2, tier: 0, desc: 'Holds two drinks of water.' }),
+  I({ id: 'metal_sickle', name: 'Metal sickle', category: 'tool', weight: 0.7, value: 8, damage: 8, range: 1.2, gatherMul: { berries: 2.5, herbs: 2.5, wheat: 3 }, tier: 1, desc: 'Much faster foraging and harvesting.' }),
+  I({ id: 'shovel', name: 'Shovel', category: 'tool', weight: 2, value: 7, damage: 9, range: 1.4, gatherMul: { stone: 1.5, scrap: 1.5 }, tier: 1, desc: 'Digging: faster stone and scrap.' }),
+  I({ id: 'sledgehammer', name: 'Sledgehammer', category: 'tool', weight: 4.5, value: 15, damage: 18, range: 1.3, cooldown: 3, breakMul: 3.5, tier: 1, desc: 'Smashes locks, doors and walls.' }),
+  I({ id: 'crowbar', name: 'Crowbar', category: 'tool', weight: 1.5, value: 9, damage: 10, range: 1.3, breakMul: 2, lockMul: 2, tier: 1, desc: 'Pries open locks faster.' }),
+  I({ id: 'fishing_net', name: 'Fishing net', category: 'tool', weight: 1.5, value: 10, fishMul: 9, tier: 1, desc: 'Catches far more fish than a rod.' }),
+  I({ id: 'lantern', name: 'Lantern', category: 'tool', weight: 1, value: 10, light: true, vision: 1, tier: 1, desc: 'Steady light; deters wolves.' }),
+  I({ id: 'water_jug', name: 'Water jug', category: 'tool', weight: 0.8, value: 8, waterCap: 8, tier: 1, desc: 'Holds eight drinks of water.' }),
+  I({ id: 'sleeping_bag', name: 'Sleeping bag', category: 'tool', weight: 1.5, value: 12, bedroll: 0.7, tier: 1, desc: 'Sleep outdoors almost as well as in a tent, safe from the cold.' }),
+  I({ id: 'backpack', name: 'Backpack', category: 'tool', weight: 1.5, value: 15, carryBonus: 15, tier: 1, desc: 'Carry 15 more weight.' }),
+  I({ id: 'spyglass', name: 'Spyglass', category: 'tool', weight: 0.5, value: 15, vision: 4, tier: 1, desc: 'See further while carried.' }),
+  I({ id: 'lockpick', name: 'Lockpick set', category: 'tool', weight: 0.1, value: 20, lockMul: 4, tier: 2, desc: 'Opens locks quickly and silently: owners are not alerted.' }),
+  I({ id: 'flashlight', name: 'Flashlight', category: 'tool', weight: 0.4, value: 18, light: true, vision: 2, tier: 2, desc: 'Bright beam at night; deters wolves.' }),
+  I({ id: 'large_backpack', name: 'Large backpack', category: 'tool', weight: 2.5, value: 35, carryBonus: 28, tier: 2, desc: 'Carry 28 more weight.' }),
+  // ---------------------------------------------------------------- attachments
+  I({ id: 'scope', name: 'Scope', category: 'attachment', weight: 0.4, value: 30, mod: { range: 1.3, hit: 0.08 }, tier: 2, desc: 'Fits your firearm or bow: +30% range and steadier aim at distance.' }),
+  I({ id: 'laser_sight', name: 'Laser sight', category: 'attachment', weight: 0.2, value: 35, mod: { hit: 0.12 }, tier: 3, desc: 'Fits your firearm: much better accuracy.' }),
+  I({ id: 'silencer', name: 'Silencer', category: 'attachment', weight: 0.4, value: 40, mod: { quiet: true }, tier: 2, desc: 'Fits your firearm: shots are only heard close by.' }),
+  // ---------------------------------------------------------------- food & drink
+  I({ id: 'flatbread', name: 'Flatbread', category: 'food', weight: 0.3, value: 3, satiety: 18, desc: 'Quick bread from little wheat.' }),
+  I({ id: 'porridge', name: 'Porridge', category: 'food', weight: 0.6, value: 5, satiety: 28, hydration: 10, warms: 15, desc: 'Hot wheat porridge.' }),
+  I({ id: 'fish_soup', name: 'Fish soup', category: 'food', weight: 0.8, value: 8, satiety: 40, hydration: 20, warms: 25, desc: 'Hearty and warming.' }),
+  I({ id: 'vegetable_soup', name: 'Vegetable soup', category: 'food', weight: 0.8, value: 8, satiety: 35, hydration: 20, warms: 25, desc: 'Warming soup from garden vegetables.' }),
+  I({ id: 'meat_pie', name: 'Meat pie', category: 'food', weight: 0.6, value: 12, satiety: 60, desc: 'Very filling.' }),
+  I({ id: 'pemmican', name: 'Pemmican', category: 'food', weight: 0.3, value: 12, satiety: 55, energy: 10, desc: 'Fat, meat and berries pounded together. Light and filling.' }),
+  I({ id: 'smoked_fish', name: 'Smoked fish', category: 'food', weight: 0.3, value: 6, satiety: 24, desc: 'Light, keeps well.' }),
+  I({ id: 'berry_tea', name: 'Berry tea', category: 'drink', weight: 0.5, value: 3, hydration: 30, satiety: 4, warms: 25, desc: 'Hot and sweet; warms you through.' }),
+  I({ id: 'herbal_tea', name: 'Herbal tea', category: 'drink', weight: 0.5, value: 4, hydration: 25, heal: 5, warms: 30, desc: 'Soothing and warming; eases sickness a little.' }),
+  I({ id: 'coffee', name: 'Coffee', category: 'drink', weight: 0.3, value: 8, hydration: 10, energy: 35, desc: 'Found tins. Restores energy.' }),
+  I({ id: 'soda', name: 'Soda', category: 'drink', weight: 0.4, value: 4, hydration: 25, satiety: 6, energy: 5, desc: 'A sealed can of fizzy drink.' }),
+  I({ id: 'chocolate', name: 'Chocolate bar', category: 'food', weight: 0.1, value: 5, satiety: 15, energy: 10, desc: 'Sweet, light energy.' }),
+  I({ id: 'energy_bar', name: 'Energy bar', category: 'food', weight: 0.1, value: 6, satiety: 20, energy: 15, desc: 'Compact ration.' }),
+  I({ id: 'crackers', name: 'Crackers', category: 'food', weight: 0.2, value: 3, satiety: 18, desc: 'Dry but edible forever.' }),
+  I({ id: 'canned_beans', name: 'Canned beans', category: 'food', weight: 0.6, value: 7, satiety: 35, desc: 'Pre-collapse tin.' }),
+  I({ id: 'canned_fish', name: 'Canned fish', category: 'food', weight: 0.5, value: 7, satiety: 30, hydration: 5, desc: 'Pre-collapse tin.' }),
+  I({ id: 'mre', name: 'Military ration', category: 'food', weight: 0.6, value: 20, satiety: 60, hydration: 10, energy: 15, desc: 'A complete sealed meal.' }),
+  // ---------------------------------------------------------------- medical
+  I({ id: 'herbal_poultice', name: 'Herbal poultice', category: 'medical', weight: 0.1, value: 3, heal: 6, stopsBleeding: true, tier: 0, desc: 'Herbs bound in cloth over a wound.' }),
+  I({ id: 'suture_kit', name: 'Suture kit', category: 'medical', weight: 0.2, value: 12, heal: 20, stopsBleeding: true, tier: 1, desc: 'Closes deep wounds properly.' }),
+  I({ id: 'painkillers', name: 'Painkillers', category: 'medical', weight: 0.05, value: 10, heal: 15, energy: 10, tier: 1, desc: 'Dulls pain; keeps you on your feet.' }),
+  I({ id: 'antibiotics', name: 'Antibiotics', category: 'medical', weight: 0.05, value: 25, heal: 10, curesIllness: true, tier: 2, desc: 'Cures illness reliably.' }),
+  I({ id: 'adrenaline_shot', name: 'Adrenaline shot', category: 'medical', weight: 0.1, value: 30, heal: 20, energy: 60, stopsBleeding: true, tier: 3, desc: 'Emergency boost of strength and alertness.' }),
+  I({ id: 'blood_bag', name: 'Blood bag', category: 'medical', weight: 0.5, value: 35, heal: 70, tier: 3, desc: 'Transfusion: restores a great deal of health.' }),
   I({ id: 'lock', name: 'Lock', category: 'tool', weight: 0.5, value: 10, desc: 'Fit to your storage or house (action "lock"). Others must break it to get in.' }),
   I({ id: 'satchel_charge', name: 'Satchel charge', category: 'weapon', weight: 2, value: 25, explosive: { agent: 45, structure: 260, radius: 3 }, tier: 1, desc: 'Explosive (action "blast"). Wrecks walls, doors and storage; injures anyone close by.' }),
 ].map((d) => [d.id, d]));
@@ -323,6 +479,107 @@ export const RECIPES: Record<string, Recipe> = {
   demolition_charge: R('demolition_charge', 1, { explosive_compound: 4, electronics: 1, cloth: 2 }, 'engineering', 60),
   chainsaw: R('chainsaw', 1, { hq_metal: 4, gears: 2, low_grade_fuel: 2 }, 'engineering', 90),
   jackhammer: R('jackhammer', 1, { hq_metal: 4, gears: 2, springs: 1 }, 'engineering', 90),
+  // ================================================================ expansion II
+  // materials
+  rope: R('rope', 1, { cloth: 2 }, 'none', 8),
+  tarp: R('tarp', 1, { cloth: 4, animal_fat: 1 }, 'campfire', 15),
+  nails: R('nails', 20, { metal: 1 }, 'workshop', 6),
+  sheet_metal: R('sheet_metal', 1, { metal: 4 }, 'workshop', 15),
+  metal_blade: R('metal_blade', 1, { metal: 3 }, 'workshop', 15),
+  rifle_barrel: R('rifle_barrel', 1, { hq_metal: 2, metal: 4 }, 'advanced', 40),
+  battery: R('battery', 1, { scrap: 4, sulfur: 2, metal: 1 }, 'advanced', 30),
+  sewing_kit: R('sewing_kit', 1, { bone: 2, cloth: 1 }, 'none', 10),
+  // ammunition
+  bone_arrows: R('bone_arrows', 6, { wood: 1, bone: 1 }, 'none', 12),
+  fire_arrows: R('fire_arrows', 4, { arrows: 4, low_grade_fuel: 1, cloth: 1 }, 'none', 10),
+  hv_arrows: R('hv_arrows', 4, { wood: 1, metal: 1 }, 'workshop', 12),
+  handmade_shells: R('handmade_shells', 3, { gunpowder: 1, stone: 2 }, 'workshop', 10),
+  slug_shells: R('slug_shells', 2, { gunpowder: 1, metal: 2 }, 'advanced', 10),
+  hv_pistol_rounds: R('hv_pistol_rounds', 4, { gunpowder: 1, metal: 1, hq_metal: 1 }, 'advanced', 12),
+  incendiary_pistol_rounds: R('incendiary_pistol_rounds', 4, { gunpowder: 1, metal: 1, sulfur: 1 }, 'advanced', 12),
+  incendiary_rifle_rounds: R('incendiary_rifle_rounds', 3, { gunpowder: 2, metal: 1, sulfur: 2 }, 'advanced', 14),
+  explosive_rifle_rounds: R('explosive_rifle_rounds', 3, { gunpowder: 2, metal: 1, explosive_compound: 1 }, 'engineering', 16),
+  launcher_grenade: R('launcher_grenade', 2, { gunpowder: 4, metal: 2, explosive_compound: 1 }, 'engineering', 20),
+  // weapons
+  sling: R('sling', 1, { cloth: 2, leather: 1 }, 'none', 10),
+  stone_knife: R('stone_knife', 1, { stone: 2, wood: 1 }, 'none', 8),
+  bone_spear: R('bone_spear', 1, { wood: 2, bone: 2 }, 'none', 20),
+  pitchfork: R('pitchfork', 1, { wood: 4, bone: 2 }, 'none', 20),
+  stone_mace: R('stone_mace', 1, { wood: 2, stone: 4, rope: 1 }, 'none', 20),
+  longbow: R('longbow', 1, { wood: 5, rope: 1, resin: 1 }, 'workshop', 45),
+  cleaver: R('cleaver', 1, { metal_blade: 1, wood: 1 }, 'workshop', 25),
+  spiked_club: R('spiked_club', 1, { wood: 3, nails: 20 }, 'workshop', 15),
+  nailgun: R('nailgun', 1, { metal: 8, pipes: 1, springs: 1 }, 'workshop', 50),
+  hand_cannon: R('hand_cannon', 1, { pipes: 2, metal: 4, wood: 2 }, 'workshop', 40),
+  musket: R('musket', 1, { pipes: 1, metal: 5, wood: 5 }, 'workshop', 60),
+  tin_bomb: R('tin_bomb', 1, { gunpowder: 3, metal: 1, cloth: 1 }, 'workshop', 10),
+  flare: R('flare', 2, { gunpowder: 1, sulfur: 1, cloth: 1 }, 'workshop', 10),
+  combat_knife: R('combat_knife', 1, { metal_blade: 1, hq_metal: 1, leather: 1 }, 'advanced', 40),
+  longsword: R('longsword', 1, { metal_blade: 2, hq_metal: 2, leather: 1 }, 'advanced', 90),
+  battle_axe: R('battle_axe', 1, { metal_blade: 2, hq_metal: 1, wood: 3 }, 'advanced', 80),
+  mace: R('mace', 1, { hq_metal: 3, metal: 4, wood: 2 }, 'advanced', 80),
+  repeating_crossbow: R('repeating_crossbow', 1, { wood: 6, metal: 6, springs: 2, rope: 1 }, 'advanced', 70),
+  lever_rifle: R('lever_rifle', 1, { rifle_barrel: 1, metal: 8, wood: 4, springs: 1 }, 'advanced', 90),
+  semi_auto_rifle: R('semi_auto_rifle', 1, { rifle_barrel: 1, metal: 10, springs: 2, gears: 1 }, 'advanced', 100),
+  smoke_grenade: R('smoke_grenade', 1, { sulfur: 3, charcoal: 3, metal: 1 }, 'advanced', 15),
+  incendiary_grenade: R('incendiary_grenade', 1, { low_grade_fuel: 4, gunpowder: 2, metal: 2 }, 'advanced', 20),
+  breaching_charge: R('breaching_charge', 1, { explosive_compound: 2, gunpowder: 4, sheet_metal: 1 }, 'advanced', 40),
+  frag_grenade: R('frag_grenade', 1, { explosive_compound: 1, gunpowder: 3, metal: 3 }, 'engineering', 20),
+  marksman_rifle: R('marksman_rifle', 1, { rifle_barrel: 1, gun_frame: 1, hq_metal: 4, springs: 2 }, 'engineering', 150),
+  light_machine_gun: R('light_machine_gun', 1, { rifle_barrel: 2, gun_frame: 1, hq_metal: 8, gears: 2, springs: 3 }, 'engineering', 180),
+  flamethrower: R('flamethrower', 1, { propane_tank: 1, pipes: 3, hq_metal: 4, springs: 1 }, 'engineering', 120),
+  grenade_launcher: R('grenade_launcher', 1, { pipes: 2, gun_frame: 1, hq_metal: 6, springs: 2 }, 'engineering', 150),
+  // armour & shields
+  bone_armor: R('bone_armor', 1, { bone: 12, rope: 2 }, 'none', 40),
+  bone_helmet: R('bone_helmet', 1, { bone: 5, leather: 1 }, 'none', 20),
+  fur_cloak: R('fur_cloak', 1, { leather: 6, sewing_kit: 1 }, 'none', 40),
+  padded_jacket: R('padded_jacket', 1, { cloth: 10, sewing_kit: 1 }, 'workshop', 50),
+  bucket_helmet: R('bucket_helmet', 1, { metal: 4 }, 'workshop', 20),
+  road_sign_vest: R('road_sign_vest', 1, { sheet_metal: 2, scrap: 6, rope: 2 }, 'workshop', 60),
+  ghillie_suit: R('ghillie_suit', 1, { cloth: 8, rope: 4, sewing_kit: 1 }, 'workshop', 60),
+  chainmail: R('chainmail', 1, { metal: 20, hq_metal: 2 }, 'advanced', 120),
+  gas_mask: R('gas_mask', 1, { lens: 1, leather: 2, charcoal: 4 }, 'advanced', 45),
+  hazmat_suit: R('hazmat_suit', 1, { tarp: 3, cloth: 6, sewing_kit: 1, lens: 1 }, 'advanced', 90),
+  juggernaut_armor: R('juggernaut_armor', 1, { hq_metal: 20, sheet_metal: 6, leather: 8 }, 'engineering', 200),
+  night_vision: R('night_vision', 1, { lens: 2, electronics: 1, battery: 2 }, 'engineering', 90),
+  wooden_shield: R('wooden_shield', 1, { wood: 8, rope: 1 }, 'none', 20),
+  scrap_shield: R('scrap_shield', 1, { sheet_metal: 2, wood: 2 }, 'workshop', 35),
+  riot_shield: R('riot_shield', 1, { hq_metal: 3, lens: 2, leather: 2 }, 'advanced', 60),
+  // tools & attachments
+  bone_sickle: R('bone_sickle', 1, { bone: 3, wood: 1 }, 'none', 12),
+  gourd: R('gourd', 1, { wood: 2, resin: 1 }, 'none', 10),
+  metal_sickle: R('metal_sickle', 1, { metal_blade: 1, wood: 1 }, 'workshop', 25),
+  shovel: R('shovel', 1, { sheet_metal: 1, wood: 3 }, 'workshop', 25),
+  sledgehammer: R('sledgehammer', 1, { metal: 10, wood: 3 }, 'workshop', 40),
+  crowbar: R('crowbar', 1, { metal: 4 }, 'workshop', 25),
+  fishing_net: R('fishing_net', 1, { rope: 6 }, 'none', 40),
+  lantern: R('lantern', 1, { metal: 3, lens: 1, low_grade_fuel: 2 }, 'workshop', 25),
+  water_jug: R('water_jug', 1, { metal: 3, resin: 1 }, 'workshop', 20),
+  sleeping_bag: R('sleeping_bag', 1, { cloth: 6, tarp: 1, sewing_kit: 1 }, 'workshop', 40),
+  backpack: R('backpack', 1, { leather: 4, cloth: 4, rope: 2, sewing_kit: 1 }, 'workshop', 50),
+  spyglass: R('spyglass', 1, { lens: 2, metal: 2 }, 'workshop', 30),
+  lockpick: R('lockpick', 1, { hq_metal: 1, springs: 1 }, 'advanced', 30),
+  flashlight: R('flashlight', 1, { lens: 1, battery: 1, metal: 2 }, 'advanced', 30),
+  large_backpack: R('large_backpack', 1, { leather: 6, tarp: 2, rope: 4, sewing_kit: 1 }, 'advanced', 70),
+  scope: R('scope', 1, { lens: 2, metal: 3, hq_metal: 1 }, 'advanced', 45),
+  silencer: R('silencer', 1, { pipes: 1, metal: 4, cloth: 2 }, 'advanced', 40),
+  laser_sight: R('laser_sight', 1, { lens: 1, battery: 1, electronics: 1 }, 'engineering', 45),
+  // food & medical
+  flatbread: R('flatbread', 1, { wheat: 2 }, 'campfire', 8, 'cooking'),
+  porridge: R('porridge', 1, { wheat: 2, water: 1 }, 'campfire', 10, 'cooking'),
+  fish_soup: R('fish_soup', 1, { raw_fish: 2, water: 1 }, 'campfire', 20, 'cooking'),
+  vegetable_soup: R('vegetable_soup', 1, { vegetables: 2, water: 1 }, 'campfire', 20, 'cooking'),
+  meat_pie: R('meat_pie', 1, { bread: 1, cooked_meat: 1, animal_fat: 1 }, 'campfire', 25, 'cooking'),
+  pemmican: R('pemmican', 2, { dried_meat: 1, berries: 4, animal_fat: 1 }, 'none', 15, 'cooking'),
+  smoked_fish: R('smoked_fish', 2, { cooked_fish: 2 }, 'campfire', 30, 'cooking'),
+  berry_tea: R('berry_tea', 1, { berries: 3, water: 1 }, 'campfire', 6, 'cooking'),
+  herbal_tea: R('herbal_tea', 1, { herbs: 2, water: 1 }, 'campfire', 6, 'cooking'),
+  herbal_poultice: R('herbal_poultice', 2, { herbs: 3, cloth: 1 }, 'none', 8, 'medicine'),
+  suture_kit: R('suture_kit', 1, { sewing_kit: 1, medicine: 1, cloth: 1 }, 'workshop', 20, 'medicine'),
+  painkillers: R('painkillers', 2, { herbs: 4, medicine: 1 }, 'campfire', 20, 'medicine'),
+  antibiotics: R('antibiotics', 1, { medicine: 3, sulfur: 1 }, 'advanced', 30, 'medicine'),
+  adrenaline_shot: R('adrenaline_shot', 1, { syringe: 1, medicine: 2, battery: 1 }, 'engineering', 30, 'medicine'),
+  blood_bag: R('blood_bag', 1, { medicine: 3, tarp: 1, syringe: 1 }, 'engineering', 40, 'medicine'),
 };
 
 /** Finds the recipe for an item or recipe id, preferring one whose inputs the inventory already covers. */

@@ -4,8 +4,8 @@
  * state (their memories, thoughts or prompts); other people are described only by what is
  * outwardly observable.
  */
-import { ITEMS, STRUCTURES, NODES, TERRAIN_NAMES, TIERS, RECIPES, timeOfDay, itemWeight, CARRY_CAPACITY, MINUTES_PER_DAY, darkness, seasonAt } from '../../shared/catalog';
-import { armorOf, warmthOf, STATION_TYPES, stationSatisfied } from '../sim/gear';
+import { ITEMS, STRUCTURES, NODES, TERRAIN_NAMES, TIERS, RECIPES, timeOfDay, itemWeight, MINUTES_PER_DAY, darkness, seasonAt } from '../../shared/catalog';
+import { armorOf, warmthOf, STATION_TYPES, stationSatisfied, ammoCount, bestOf } from '../sim/gear';
 import type { Simulation } from '../sim/simulation';
 import { describeVisibleActivity } from '../sim/simulation';
 import type { Agent } from '../sim/types';
@@ -63,12 +63,15 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
   L(cond.join(', ') + '.');
   const inv = Object.entries(a.inventory);
   const craftable = craftableNow(sim, a);
-  L(`Carrying (${itemWeight(a.inventory)}/${CARRY_CAPACITY} weight): ${inv.length ? inv.map(([k, v]) => `${v} ${k}`).join(', ') : 'nothing'}.`);
+  L(`Carrying (${itemWeight(a.inventory)}/${sim.carryCap(a)} weight): ${inv.length ? inv.map(([k, v]) => `${v} ${k}`).join(', ') : 'nothing'}.`);
   if (craftable.length) L(`You have the materials to craft: ${craftable.join(', ')}.`);
   const wd = a.equipped.weapon ? ITEMS[a.equipped.weapon] : undefined;
-  const ammoTxt = wd?.ammo ? ` (${a.inventory[wd.ammo] ?? 0} ${wd.ammo}${a.inventory[wd.ammo] ? '' : ': EMPTY, it only works as a club'})` : '';
+  const ammoN = wd?.ammo ? ammoCount(a, wd.ammo) : 0;
+  const ammoTxt = wd?.ammo ? ` (${ammoN} ${wd.ammo}${ammoN ? '' : ': EMPTY, it only works as a club'})` : '';
+  const shield = bestOf(a, 'guard').id;
+  const mods = Object.keys(a.inventory).filter((k) => ITEMS[k]?.mod);
   const prot = armorOf(a), warm = warmthOf(a);
-  L(`Equipped: weapon ${a.equipped.weapon ?? 'none (bare hands)'}${ammoTxt}, body armour ${a.equipped.armor ?? 'none'}, head armour ${a.equipped.head ?? 'none'}${prot > 0 ? ` (blocks ${Math.round(prot * 100)}% of damage${warm > 0.15 ? `, ${Math.round(warm * 100)}% protection from cold` : ''})` : ''}.${Object.keys(a.currency).length ? ` Recorded currency: ${Object.entries(a.currency).map(([k, v]) => `${v} ${k}`).join(', ')}.` : ''}`);
+  L(`Equipped: weapon ${a.equipped.weapon ?? 'none (bare hands)'}${ammoTxt}, body armour ${a.equipped.armor ?? 'none'}, head armour ${a.equipped.head ?? 'none'}${shield ? `, shield ${shield}` : ''}${mods.length && wd?.ammo ? `, attachments ${mods.join(', ')}` : ''}${prot > 0 ? ` (blocks ${Math.round(prot * 100)}% of damage${warm > 0.15 ? `, ${Math.round(warm * 100)}% protection from cold` : ''})` : ''}.${Object.keys(a.currency).length ? ` Recorded currency: ${Object.entries(a.currency).map(([k, v]) => `${v} ${k}`).join(', ')}.` : ''}`);
   if (sim.zone) {
     const d = Math.hypot(a.x - sim.zone.x, a.y - sim.zone.y);
     L(`Safe zone: centre (${r0(sim.zone.x)},${r0(sim.zone.y)}), radius ${r0(sim.zone.r)}, shrinking daily. You are ${d > sim.zone.r ? `OUTSIDE it by ${r0(d - sim.zone.r)} tiles and taking damage` : `inside it (${r0(sim.zone.r - d)} tiles from the edge)`}.`);
@@ -90,7 +93,7 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
     const o = sim.agentById.get(id)!;
     if (!o.alive) continue;
     const d = Math.hypot(o.x - a.x, o.y - a.y);
-    if (d > vision) continue;
+    if (d > vision || !sim.canSee(a, o, vision)) continue;
     nearbyIds.push(id);
     const g = o.groupId ? sim.groups.get(o.groupId) : undefined;
     const rel = a.relationships[id];

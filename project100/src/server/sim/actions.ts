@@ -5,7 +5,7 @@
  * is taken on trust.
  */
 import { ITEMS, RECIPES, STRUCTURES, NODES, GATHERABLE, MINUTES_PER_DAY, itemWeight, CARRY_CAPACITY, ANIMALS, TIERS, UPGRADABLE, LOCKABLE, upgradeCost, findRecipe, type Skill, type Station } from '../../shared/catalog';
-import { STATION_TYPES, STATION_LABEL, stationSatisfied, bestGatherTool, hasToolFor, slowOf, autoEquip, bestArmor } from './gear';
+import { STATION_TYPES, STATION_LABEL, stationSatisfied, bestGatherTool, hasToolFor, slowOf, autoEquip, waterCapacity, bestOf } from './gear';
 import { DIRECTIONS } from '../../shared/decision';
 import type { Simulation } from './simulation';
 import type { Action, Agent, Task, Structure, ResourceNode } from './types';
@@ -52,7 +52,7 @@ export function moveToward(sim: Simulation, a: Agent, tx: number, ty: number, ne
   speed *= slowOf(a);
   if (a.energy < 15) speed *= 0.6;
   if (a.health < 30) speed *= 0.75;
-  if (itemWeight(a.inventory) > CARRY_CAPACITY) speed *= 0.5;
+  if (itemWeight(a.inventory) > sim.carryCap(a)) speed *= 0.5;
   void cur;
   let budget = speed;
   while (budget > 0 && a.path && a.pathIndex < a.path.length) {
@@ -76,7 +76,7 @@ export function moveToward(sim: Simulation, a: Agent, tx: number, ty: number, ne
 function knownAgentPos(sim: Simulation, a: Agent, id: string): { x: number; y: number; visible: boolean } | null {
   const t = sim.agentById.get(id);
   if (!t) return null;
-  const vis = t.alive && dist(a, t.x, t.y) <= sim.visionRadius(a) + 1;
+  const vis = t.alive && dist(a, t.x, t.y) <= sim.visionRadius(a) + 1 && sim.canSee(a, t, sim.visionRadius(a) + 1);
   if (vis) return { x: t.x, y: t.y, visible: true };
   const k = a.knownAgents[id];
   if (!k) return null;
@@ -272,9 +272,9 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
       return t({ mode: 'travel', x: shore[0] + 0.5, y: shore[1] + 0.5 });
     }
     case 'collect_water': {
-      if (!a.inventory.canteen) return { ok: false, error: 'You need a canteen to carry water.' };
-      const cap = a.inventory.canteen * 4 - (a.inventory.water ?? 0);
-      if (cap <= 0) return { ok: false, error: 'Your canteens are already full.' };
+      if (!waterCapacity(a)) return { ok: false, error: 'You need a water container (gourd, canteen or water jug) to carry water.' };
+      const cap = waterCapacity(a) - (a.inventory.water ?? 0);
+      if (cap <= 0) return { ok: false, error: 'Your water containers are already full.' };
       if (sim.world.drinkableNear(a.x, a.y)) return t({ mode: 'source', cap });
       const w = nearestKnownWater(sim, a);
       if (!w) return { ok: false, error: 'You do not know of any fresh water source.' };
@@ -371,7 +371,9 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
       const d = ITEMS[item];
       if (!d) return { ok: false, error: `"${item}" is not a real item.` };
       if (!a.inventory[item]) return { ok: false, error: `You have no ${d.name.toLowerCase()}.` };
-      if (!d.damage && !d.armor) return { ok: false, error: `${d.name} cannot be equipped as a weapon or armour.` };
+      if (!d.damage && !d.armor && d.category !== 'weapon') return { ok: false, error: `${d.name} cannot be equipped as a weapon or armour.${d.guard ? ' Shields protect you just by being carried.' : d.mod ? ' Attachments work just by being carried.' : ''}` };
+      if (d.category === 'weapon' && !d.ammo && d.explosive) return { ok: false, error: `${d.name} is planted with "blast", not wielded.` };
+      if (d.throwable) return { ok: false, error: `${d.name} is used with "throw".` };
       return t({}, true);
     }
     case 'store': case 'take': {
@@ -480,7 +482,7 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
     }
     case 'throw': {
       const item = act.item ?? (Object.keys(a.inventory).find((k) => ITEMS[k]?.throwable && a.inventory[k]) ?? '');
-      if (!ITEMS[item]?.throwable) return { ok: false, error: `"${item || 'nothing'}" cannot be thrown. Throwable: molotov, pipe_grenade.` };
+      if (!ITEMS[item]?.throwable) return { ok: false, error: `"${item || 'nothing'}" cannot be thrown. Throwable: ${Object.values(ITEMS).filter((i) => i.throwable).map((i) => i.id).join(', ')}.` };
       if (!a.inventory[item]) return { ok: false, error: `You have no ${ITEMS[item].name.toLowerCase()}.` };
       const tg = act.target ?? '';
       if (tg.startsWith('agent_')) {
@@ -735,6 +737,9 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
         eaten++;
         a.satiety = Math.min(100, a.satiety + (def.satiety ?? 0));
         a.hydration = Math.min(100, a.hydration + (def.hydration ?? 0));
+        if (def.energy) a.energy = Math.min(100, a.energy + def.energy);
+        if (def.warms) a.cold = Math.max(0, a.cold - def.warms);
+        if (def.heal) a.health = Math.min(100, a.health + def.heal);
         sim.consumed(item, 1); a.stats.foodEaten++;
         if (def.illnessChance && sim.rng.chance(def.illnessChance)) {
           a.illness = Math.max(a.illness, 40);
@@ -781,7 +786,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
       if (sim.tick % 12 === 0) {
         const reg = sim.world.region[sim.world.idx(Math.floor(a.x), Math.floor(a.y))] ?? 0;
         const stock = sim.fishStock[reg] ?? 0.5;
-        const tool = a.inventory.fishing_rod ? 0.4 : a.inventory.spear ? 0.2 : 0.08;
+        const tool = 0.08 * Math.max(1, bestOf(a, 'fishMul').v);
         if (sim.rng.chance((tool + a.skills.fishing / 250) * stock)) {
           if (sim.fits(a, 'raw_fish') > 0) { sim.addItem(a.inventory, 'raw_fish', 1); sim.produced('raw_fish', 1); d.caught = (d.caught ?? 0) + 1; sim.fishStock[reg] = Math.max(0.05, stock - 0.015); }
         }
@@ -858,6 +863,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
       p.health = Math.min(100, p.health + heal);
       if (def.stopsBleeding) p.bleeding = Math.max(0, p.bleeding - (tent > 1 ? 3 : 2));
       if (def.curesIllness) p.illness = 0;
+      if (def.energy) p.energy = Math.min(100, p.energy + def.energy);
       if (d.item === 'herbs') p.illness = Math.max(0, p.illness - 15);
       sim.skillUp(a, 'medicine', 0.8);
       if (p.id !== a.id) {
@@ -1096,6 +1102,7 @@ function stepGather(sim: Simulation, a: Agent, t: Task): Step {
   sim.addItem(a.inventory, item, n);
   sim.produced(item, n);
   if (item === 'berries' && sim.rng.chance(0.08 * n)) sim.addItem(a.inventory, 'seeds', 1);
+  if (node.kind === 'pine' && sim.rng.chance(0.12 * n) && sim.fits(a, 'resin')) { sim.addItem(a.inventory, 'resin', 1); sim.produced('resin', 1); }
   a.stats.gathered[item] = (a.stats.gathered[item] ?? 0) + n;
   sim.skillUp(a, skill, 0.15 * n);
   a.knownNodes[node.id] = { k: node.kind, x: node.x, y: node.y, seen: sim.tick, a: node.amount };
@@ -1178,7 +1185,8 @@ function stepConstruction(sim: Simulation, a: Agent, t: Task): Step {
   const s = sim.world.structures.get(sid);
   if (!s) return fail(sim, a, t, 'The structure no longer exists.');
   const def = STRUCTURES[s.type];
-  const rocket = t.type === 'attack_structure' && a.equipped.weapon === 'rocket_launcher' && !!a.inventory.rockets && !!a.inventory.rocket_launcher;
+  const lw = a.equipped.weapon && a.inventory[a.equipped.weapon] ? ITEMS[a.equipped.weapon] : undefined;
+  const rocket = t.type === 'attack_structure' && !!lw?.explosive && !!lw.ammo && !!a.inventory[lw.ammo];
   const r = approachStructure(sim, a, s, rocket ? 6 : 1.7);
   if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the site.');
   if (r === 'moving') { if (sim.tick - t.startedTick > 600) return fail(sim, a, t, 'Took too long to reach the site.'); return 'running'; }
@@ -1240,12 +1248,14 @@ function stepConstruction(sim: Simulation, a: Agent, t: Task): Step {
       d.cooldown = rocket ? 6 : 2;
       if (rocket) {
         if (sim.explosions.some((e) => e.target === s.id && e.by === a.id)) return 'running';
-        sim.removeItem(a.inventory, 'rockets', 1); sim.consumed('rockets', 1);
+        const ammo = lw!.ammo!;
+        sim.removeItem(a.inventory, ammo, 1); sim.consumed(ammo, 1);
         a.anim = 'attack';
+        d.cooldown = lw!.cooldown ?? 6;
         sim.listeners.fx?.('rocket', a.x, a.y, s.x + s.w / 2, s.y + s.h / 2);
-        sim.explosions.push({ x: s.x + s.w / 2, y: s.y + s.h / 2, at: sim.tick + 1, target: s.id, by: a.id, item: 'rocket_launcher' });
-        if (!d.announced) { d.announced = true; sim.emit({ type: 'sabotage', text: `${a.name} fired a rocket at a ${def.name.toLowerCase()}.`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 20, wtext: '{0} fired a rocket!', witnessTrigger: 'immediate_threat' }); }
-        if (!a.inventory.rockets) return done(sim, a, 'Out of rockets.');
+        sim.explosions.push({ x: s.x + s.w / 2, y: s.y + s.h / 2, at: sim.tick + 1, target: s.id, by: a.id, item: a.equipped.weapon! });
+        if (!d.announced) { d.announced = true; sim.emit({ type: 'sabotage', text: `${a.name} fired a ${lw!.name.toLowerCase()} at a ${def.name.toLowerCase()}.`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 20, wtext: `{0} fired a ${lw!.name.toLowerCase()}!`, witnessTrigger: 'immediate_threat' }); }
+        if (!a.inventory[ammo]) return done(sim, a, `Out of ${ITEMS[ammo].name.toLowerCase()}.`);
         return 'running';
       }
       if (!d.announced) {
@@ -1398,6 +1408,14 @@ function stepThrow(sim: Simulation, a: Agent, t: Task): Step {
   const miss = Math.max(0, dd - 2) * 0.12 * (1 - a.skills.combat / 150);
   const ex = tx + (sim.rng.next() - 0.5) * 2 * miss, ey = ty + (sim.rng.next() - 0.5) * 2 * miss;
   sim.listeners.fx?.('throw', a.x, a.y, ex, ey);
+  const zone = ITEMS[d.item].zone;
+  if (zone) {
+    sim.zones.push({ kind: zone.kind, x: ex, y: ey, r: zone.radius, until: sim.tick + zone.minutes, by: a.id });
+    sim.dirty.structures = true;
+    sim.emit({ type: zone.kind === 'smoke' ? 'smoke' : 'flare', text: `${a.name} threw a ${ITEMS[d.item].name.toLowerCase()} at (${Math.round(ex)},${Math.round(ey)}).`, importance: 3, actors: [a.id], x: ex, y: ey, radius: zone.kind === 'flare' ? 30 : 12, wtext: zone.kind === 'flare' ? 'A bright flare lit up the area.' : 'A cloud of thick smoke billowed up.' });
+    sim.remember(a, 'episodic', `I threw a ${ITEMS[d.item].name.toLowerCase()} at ${label}.`, 4, 'self');
+    return done(sim, a, `Threw a ${ITEMS[d.item].name.toLowerCase()} at ${label}.`);
+  }
   sim.explosions.push({ x: ex, y: ey, at: sim.tick + 1, target: tg && !tg.startsWith('agent_') && !tg.startsWith('animal') ? tg : null, by: a.id, item: d.item });
   sim.remember(a, 'episodic', `I threw a ${ITEMS[d.item].name.toLowerCase()} at ${label}.`, 6, 'self');
   return done(sim, a, `Threw a ${ITEMS[d.item].name.toLowerCase()} at ${label}.`);
@@ -1565,6 +1583,9 @@ function stepRaidAndFortify(sim: Simulation, a: Agent, t: Task): Step {
     }
     case 'force_open': {
       if (!s.locked) return done(sim, a, 'It is no longer locked.');
+      const pick = bestOf(a, 'lockMul');
+      const silent = pick.id === 'lockpick';
+      if (!d.announced && silent) { d.announced = true; sim.remember(a, 'episodic', `I started picking the lock on ${ownerName}'s ${name}.`, 5, 'self'); }
       if (!d.announced) {
         d.announced = true;
         sim.emit({ type: 'break_in', text: `${a.name} started breaking into ${ownerName}'s ${name}.`, importance: 5, actors: [a.id], x: s.x, y: s.y, radius: 14, wtext: `{0} is breaking into a locked ${name}.`, witnessTrigger: 'immediate_threat', data: { structure: s.id } });
@@ -1580,8 +1601,8 @@ function stepRaidAndFortify(sim: Simulation, a: Agent, t: Task): Step {
       if (d.cooldown > 0) return 'running';
       d.cooldown = 2;
       const wpn = weaponOf(sim, a);
-      const tool = a.inventory.jackhammer || a.inventory.chainsaw ? 4 : a.inventory.war_hammer ? 3 : a.inventory.axe || a.inventory.metal_axe || a.inventory.hammer || a.inventory.pickaxe || a.inventory.metal_pickaxe ? 2 : 1;
-      s.lockHp = (s.lockHp ?? 60) - (wpn.ranged ? 3 : wpn.damage) * tool * (0.8 + sim.rng.next() * 0.4);
+      const tool = Math.max(1, bestOf(a, 'breakMul').v, pick.v);
+      s.lockHp = (s.lockHp ?? 60) - (silent ? 10 : wpn.ranged ? 3 : wpn.damage) * tool * (0.8 + sim.rng.next() * 0.4);
       if (sim.tick - t.startedTick > 400) return done(sim, a, `Gave up: the lock still holds (${Math.max(0, Math.round(s.lockHp))}/${s.lockMaxHp}).`);
       if (s.lockHp > 0) return 'running';
       s.locked = false; s.lockHp = 0;

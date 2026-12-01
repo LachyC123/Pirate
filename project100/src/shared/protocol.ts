@@ -46,6 +46,9 @@ export interface AgentFrame {
 }
 export const FLAG_PENDING = 1, FLAG_BLEEDING = 2, FLAG_ILL = 4, FLAG_FIGHTING = 8, FLAG_TALKING = 16, FLAG_BUILDING = 32, FLAG_LEADER = 64, FLAG_FALLBACK = 128, FLAG_SURRENDERED = 256;
 
+/** Smoke cloud or flare on the ground. */
+export interface ZoneView { k: 'smoke' | 'flare'; x: number; y: number; r: number; left: number }
+
 export interface AnimalFrame { id: string; k: string; x: number; y: number; f: number; a: string }
 export interface CorpseView { id: string; agentId: string; name: string; x: number; y: number; diedTick: number }
 
@@ -86,7 +89,7 @@ export interface StatsView {
 export type ServerMessage =
   | { t: 'hello'; experimentId: string | null; config: ExperimentConfig | null }
   | { t: 'static'; world: WorldStatic; nodes: NodeView[]; containers: ContainerView[] }
-  | { t: 'frame'; tick: number; agents: AgentFrame[]; animals: AnimalFrame[] }
+  | { t: 'frame'; tick: number; agents: AgentFrame[]; animals: AnimalFrame[]; zones?: ZoneView[] }
   | { t: 'structures'; structures: StructureView[]; corpses: CorpseView[]; settlements: SettlementView[] }
   | { t: 'nodes'; nodes: NodeView[] }
   | { t: 'containers'; containers: ContainerView[] }

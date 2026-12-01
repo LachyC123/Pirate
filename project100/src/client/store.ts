@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { AgentFrame, AgentSummary, AnimalFrame, ContainerView, CorpseView, GroupView, NodeView, ServerMessage, SettlementView, StatsView, StructureView, WorldEventView, WorldStatic } from '../shared/protocol';
+import type { ZoneView, AgentFrame, AgentSummary, AnimalFrame, ContainerView, CorpseView, GroupView, NodeView, ServerMessage, SettlementView, StatsView, StructureView, WorldEventView, WorldStatic } from '../shared/protocol';
 import type { ExperimentConfig } from '../shared/config';
 
 export type View = 'observe' | 'setup' | 'experiments' | 'history' | 'analytics';
@@ -31,7 +31,7 @@ export interface State {
   territory: { w: number; h: number; cell: number; owners: (string | null)[] } | null;
   stats: StatsView | null;
   events: WorldEventView[];
-  frame: { tick: number; agents: AgentFrame[]; animals: AnimalFrame[]; at: number } | null;
+  frame: { tick: number; agents: AgentFrame[]; animals: AnimalFrame[]; zones?: ZoneView[]; at: number } | null;
   speech: Speech[];
   fx: Fx[];
   selected: string | null;
@@ -109,7 +109,7 @@ export function handleMessage(m: ServerMessage) {
       s.events = [...s.events, ...m.events].slice(-600);
       break;
     }
-    case 'frame': if (!s.replay?.active) s.frame = { tick: m.tick, agents: m.agents, animals: m.animals, at: performance.now() }; break;
+    case 'frame': if (!s.replay?.active) s.frame = { tick: m.tick, agents: m.agents, animals: m.animals, zones: m.zones, at: performance.now() }; break;
     case 'speech': {
       if (s.replay?.active) break;
       const now = performance.now();

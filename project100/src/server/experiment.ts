@@ -132,7 +132,7 @@ export class Experiment {
     // network
     if (now - this.lastFrame > 200) {
       this.lastFrame = now;
-      this.broadcast({ t: 'frame', tick: sim.tick, agents: V.agentFrames(sim), animals: V.animalFrames(sim) });
+      this.broadcast({ t: 'frame', tick: sim.tick, agents: V.agentFrames(sim), animals: V.animalFrames(sim), zones: V.zoneViews(sim) });
       if (this.pendingEvents.length) { this.broadcast({ t: 'events', events: this.pendingEvents }); this.pendingEvents = []; }
       if (sim.dirty.nodes.size) { this.broadcast({ t: 'nodes', nodes: V.nodeViews(sim, sim.dirty.nodes) }); sim.dirty.nodes.clear(); }
     }

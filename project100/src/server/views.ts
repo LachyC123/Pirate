@@ -1,10 +1,10 @@
 /** Converts authoritative state into observer-side views for the spectator client. */
 import { NODES, STRUCTURES, darkness, timeOfDay, MINUTES_PER_DAY, itemValue, ITEMS } from '../shared/catalog';
-import type { AgentFrame, AgentSummary, AnimalFrame, ContainerView, CorpseView, GroupView, NodeView, SettlementView, StructureView, WorldStatic } from '../shared/protocol';
+import type { ZoneView, AgentFrame, AgentSummary, AnimalFrame, ContainerView, CorpseView, GroupView, NodeView, SettlementView, StructureView, WorldStatic } from '../shared/protocol';
 import { FLAG_BLEEDING, FLAG_BUILDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_ILL, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_TALKING } from '../shared/protocol';
 import type { Simulation } from './sim/simulation';
 import type { Agent } from './sim/types';
-import { bestGatherTool, carriesLight } from './sim/gear';
+import { bestGatherTool } from './sim/gear';
 import type { ExperimentDB } from './persist/db';
 
 export function worldStatic(sim: Simulation): WorldStatic {
@@ -65,7 +65,8 @@ export function agentFrames(sim: Simulation): AgentFrame[] {
       : tk?.type === 'fish' && a.inventory.fishing_rod ? 'fishing_rod'
       : a.anim === 'build' && a.inventory.hammer ? 'hammer' : undefined;
     const fighting = !!a.combatTarget || tk?.type === 'attack' || tk?.type === 'attack_structure';
-    const held = taskTool ?? (!fighting && night && carriesLight(a) ? 'torch' : a.equipped.weapon ?? undefined);
+    const lamp = night && !fighting ? ['flashlight', 'lantern', 'torch'].find((k) => a.inventory[k]) : undefined;
+    const held = taskTool ?? lamp ?? a.equipped.weapon ?? undefined;
     if (held) f.w = held;
     if (a.equipped.armor && a.inventory[a.equipped.armor]) f.ar = a.equipped.armor;
     if (a.equipped.head && a.inventory[a.equipped.head]) f.hd = a.equipped.head;
@@ -73,6 +74,11 @@ export function agentFrames(sim: Simulation): AgentFrame[] {
     if (a.path && a.pathGoal) { f.tx = a.pathGoal[0]; f.ty = a.pathGoal[1]; }
     return f;
   });
+}
+
+export function zoneViews(sim: Simulation): ZoneView[] | undefined {
+  const z = sim.zones.filter((q) => q.until > sim.tick);
+  return z.length ? z.map((q) => ({ k: q.kind, x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10, r: q.r, left: q.until - sim.tick })) : undefined;
 }
 
 export function animalFrames(sim: Simulation): AnimalFrame[] {

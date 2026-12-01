@@ -520,6 +520,23 @@ export class WorldScene extends Phaser.Scene {
     const s = store.get();
     const now = performance.now();
     this.fxLayer.clear();
+    // smoke clouds and flares
+    for (const z of s.frame?.zones ?? []) {
+      const cx = z.x * TILE, cy = z.y * TILE, R = z.r * TILE, fade = Math.min(1, z.left / 6);
+      if (z.k === 'smoke') {
+        for (let i = 0; i < 18; i++) {
+          const ang = i * 2.39996 + this.animClock / (2600 + i * 90), rr = R * (0.25 + ((i * 37) % 70) / 100);
+          const px = cx + Math.cos(ang) * rr, py = cy + Math.sin(ang) * rr * 0.75 - 6;
+          this.fxLayer.fillStyle(i % 3 ? 0xc9ccd1 : 0xa7abb2, 0.55 * fade).fillCircle(px, py, R * 0.32 + (i % 4) * 2);
+        }
+      } else {
+        const pulse = 0.85 + Math.sin(this.animClock / 60) * 0.15;
+        this.fxLayer.fillStyle(0xff5a3c, 0.12 * fade * pulse).fillCircle(cx, cy, R * 0.9);
+        this.fxLayer.fillStyle(0xff8a5c, 0.25 * fade).fillCircle(cx, cy, 6);
+        this.fxLayer.fillStyle(0xfff0e0, fade).fillRect(cx - 1.5, cy - 1.5, 3, 3);
+        for (let i = 0; i < 4; i++) this.fxLayer.fillStyle(0xd0d0d0, 0.35 * fade).fillCircle(cx + Math.sin(this.animClock / 300 + i) * 3, cy - 6 - i * 5 - (this.animClock / 40 % 5), 2 + i);
+      }
+    }
     for (const f of s.fx) {
       const age = now - f.t;
       if (age > 700) continue;
@@ -614,7 +631,8 @@ export class WorldScene extends Phaser.Scene {
         else if (st?.type === 'watchtower' && st.complete && dark > 0.4) lights.push([st.x * TILE + 16, st.y * TILE - 8, 50]);
       }
       if (s.selected) { const a = this.agentSprites.get(s.selected); if (a) lights.push([a.x, a.y - 8, 34]); }
-      for (const a of this.agentSprites.values()) if (a.frame.w === 'torch' && a.frame.a !== 'sleep') lights.push([a.x, a.y - 10, 58 + Math.sin(this.animClock / 70 + a.x) * 4]);
+      for (const z of s.frame?.zones ?? []) if (z.k === 'flare') lights.push([z.x * TILE, z.y * TILE, z.r * TILE * 1.6 * Math.min(1, z.left / 6)]);
+      for (const a of this.agentSprites.values()) if ((a.frame.w === 'torch' || a.frame.w === 'lantern' || a.frame.w === 'flashlight' || a.frame.w === 'flare') && a.frame.a !== 'sleep') lights.push([a.x, a.y - 10, 58 + Math.sin(this.animClock / 70 + a.x) * 4]);
       for (const [x, y, r] of lights) {
         const sx = (x - cam.worldView.x) * cam.zoom, sy = (y - cam.worldView.y) * cam.zoom;
         const rr = r * cam.zoom;

@@ -18,8 +18,8 @@ const dec = (action: Action): Decision => ({ thought: 't', emotion: 'calm', shor
 const run = (sim: Simulation, n: number) => { for (let i = 0; i < n; i++) sim.step(); };
 function place(sim: Simulation, b: Agent, x: number, y: number) { const p = sim.world.nearestPassable(x, y, 6)!; b.x = p[0] + 0.5; b.y = p[1] + 0.5; sim.world.updateAgentCell(b.id, b.x, b.y); }
 /** A finished structure owned by `a`, placed near them. */
-function built(sim: Simulation, a: Agent, type: string): Structure {
-  const [x, y] = sim.world.findPlacement(type, Math.floor(a.x) + 2, Math.floor(a.y), 8)!;
+function built(sim: Simulation, a: Agent, type: string, dx = 2): Structure {
+  const [x, y] = sim.world.findPlacement(type, Math.floor(a.x) + dx, Math.floor(a.y), 8)!;
   const s = makeSite(sim, a, type, x, y, false);
   s.complete = true; s.labor = STRUCTURES[type].labor; s.hp = s.maxHp = STRUCTURES[type].hp;
   sim.world.addStructure(s);
@@ -67,7 +67,7 @@ describe('resource chain', () => {
     expect(a.inventory.metal).toBe(4);
     expect(a.inventory.metal_ore).toBeUndefined();
     // a workshop recipe made at an advanced workshop
-    built(sim, a, 'advanced_workshop');
+    built(sim, a, 'advanced_workshop', -6);
     a.inventory = { metal: 2 };
     sim.applyDecision(a, dec({ type: 'craft', item: 'lock' }));
     run(sim, 60);
@@ -192,7 +192,13 @@ describe('devices', () => {
     const t = built(sim, owner, 'auto_turret');
     t.inventory = { rifle_rounds: 40 };
     place(sim, owner, t.x + 2, t.y);
-    place(sim, stranger, t.x + 1, t.y + 3);
+    // a spot 3–5 tiles away with a clear line of sight to the turret
+    let spot: [number, number] | null = null;
+    for (let r = 3; r <= 5 && !spot; r++) for (let k = 0; k < 16 && !spot; k++) {
+      const x = Math.floor(t.x + Math.cos(k * 0.39) * r), y = Math.floor(t.y + Math.sin(k * 0.39) * r);
+      if (sim.world.passable(x, y) && sim.world.obstruction(t.x + 0.5 + (x - t.x) / r * 0.75, t.y + 0.5 + (y - t.y) / r * 0.75, x + 0.5, y + 0.5) === 0) spot = [x, y];
+    }
+    stranger.x = spot![0] + 0.5; stranger.y = spot![1] + 0.5; sim.world.updateAgentCell(stranger.id, stranger.x, stranger.y);
     const hp = stranger.health, ohp = owner.health;
     for (let i = 0; i < 20; i++) { freeze(sim); sim.step(); }
     expect(stranger.health).toBeLessThan(hp);

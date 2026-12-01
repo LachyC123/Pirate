@@ -3,7 +3,7 @@ import { MAP_SIZES, type ExperimentConfig } from '../../shared/config';
 import { ITEMS, STRUCTURES, NODES, MINUTES_PER_DAY, T, darkness, timeOfDay, itemWeight, CARRY_CAPACITY, seasonAt, type Skill, type Season } from '../../shared/catalog';
 import { lootFor } from './loot';
 import { damageAgent } from './combat';
-import { armorOf, warmthOf, carriesLight, visionBonus } from './gear';
+import { armorOf, warmthOf, carriesLight, visionBonus, carryCapacity, illnessResistOf, stealthOf, hasNightVision, bestOf, ammoOptions } from './gear';
 import { QUICK_ACTIONS, type Decision } from '../../shared/decision';
 import { generateWorld } from './worldgen';
 import { World } from './world';
@@ -74,6 +74,8 @@ export class Simulation {
   interventions: { tick: number; type: string; detail: string }[] = [];
   recentEvents: WorldEvent[] = [];
   explosions: { x: number; y: number; at: number; target: string | null; by: string | null; item?: string }[] = [];
+  /** Smoke clouds and flares on the ground. */
+  zones: { kind: 'smoke' | 'flare'; x: number; y: number; r: number; until: number; by: string | null }[] = [];
   nextDropTick = -1;
   dropCount = 0;
   lastSeasonIndex = -1;
@@ -196,7 +198,8 @@ export class Simulation {
     if (inv[item] <= 0) delete inv[item];
     return true;
   }
-  carryRoom(a: Agent): number { return CARRY_CAPACITY - itemWeight(a.inventory); }
+  carryCap(a: Agent): number { return carryCapacity(a, CARRY_CAPACITY); }
+  carryRoom(a: Agent): number { return this.carryCap(a) - itemWeight(a.inventory); }
   /** Max units of item that fit in the agent's carrying capacity. */
   fits(a: Agent, item: string): number { return Math.max(0, Math.floor(this.carryRoom(a) / (ITEMS[item]?.weight ?? 1) + 1e-6)); }
   ensureEquipValid(a: Agent) {
@@ -368,6 +371,7 @@ export class Simulation {
     if (this.tick % 5 === 0) groupUpkeep(this);
     this.structureUpkeep();
     this.updateExplosions();
+    this.updateZones();
     if (this.config.supplyDrops !== 'off') this.updateSupplyDrops();
     if (this.config.seasons && this.tick % 60 === 0) this.updateSeason();
     if (this.tick % 60 === 0) {
@@ -509,7 +513,7 @@ export class Simulation {
     a.hydration = Math.max(0, a.hydration - 0.0463 * ds * (sleeping ? 0.6 : 1) * (this.weather.kind === 'clear' && !isNight ? 1.15 : 1) * (season === 'summer' ? 1.2 : 1));
     if (sleeping) {
       const st = a.sleepingIn ? this.world.structures.get(a.sleepingIn) : undefined;
-      const shelter = st ? (STRUCTURES[st.type].shelter ?? 1) : 1;
+      const shelter = st ? (STRUCTURES[st.type].shelter ?? 1) : 1 + 0.35 * bestOf(a, 'bedroll').v;
       a.energy = Math.min(100, a.energy + 0.22 * shelter);
     } else {
       const exertion = a.anim === 'walk' ? 1.1 : a.anim === 'work' || a.anim === 'build' ? 1.3 : a.anim === 'attack' ? 2 : 0.8;
@@ -560,11 +564,32 @@ export class Simulation {
 
   isSheltered(a: Agent): boolean {
     if (a.sleepingIn) return true;
+    if (a.sleeping && bestOf(a, 'bedroll').v > 0 && this.weather.kind !== 'storm') return true;
     if (this.nearLitFire(a.x, a.y, 3)) return true;
     const s = this.world.structureAt(Math.floor(a.x), Math.floor(a.y));
     if (s && s.complete && STRUCTURES[s.type].shelter) return true;
     if (this.world.terrainAt(a.x, a.y) === T.FLOOR) return this.weather.kind !== 'storm';
     return false;
+  }
+
+  inSmoke(x: number, y: number): boolean { return this.zones.some((z) => z.kind === 'smoke' && z.until > this.tick && Math.hypot(z.x - x, z.y - y) <= z.r); }
+  inFlare(x: number, y: number): boolean { return this.zones.some((z) => z.kind === 'flare' && z.until > this.tick && Math.hypot(z.x - x, z.y - y) <= z.r); }
+
+  /** Whether `a` can make out `o`: sight range, camouflage, smoke and flares. */
+  canSee(a: Agent, o: Agent, vision = this.visionRadius(a)): boolean {
+    const d = Math.hypot(o.x - a.x, o.y - a.y);
+    if (d <= 1.5) return true;
+    if (this.inSmoke(o.x, o.y) || this.inSmoke((a.x + o.x) / 2, (a.y + o.y) / 2)) return d <= 2;
+    let range = vision * (o.anim === 'attack' ? 1 : stealthOf(o));
+    if (darkness(this.tick) > 0.3 && this.inFlare(o.x, o.y)) range = Math.max(range, 16);
+    return d <= range;
+  }
+
+  private updateZones() {
+    if (!this.zones.length) return;
+    const before = this.zones.length;
+    this.zones = this.zones.filter((z) => z.until > this.tick);
+    if (this.zones.length !== before) this.dirty.structures = true;
   }
 
   nearLitFire(x: number, y: number, r: number): boolean {
@@ -593,7 +618,7 @@ export class Simulation {
     for (const id of this.world.agentsNear(a.x, a.y, 3)) {
       const o = this.agentById.get(id);
       if (!o || !o.alive || o.illness > 0 || o.id === a.id) continue;
-      if (this.rng.chance(0.08)) { o.illness = 60; this.feedback(o, 'You feel feverish and weak. You have fallen ill.', 'event'); this.remember(o, 'episodic', 'I fell ill with a fever after being near sick people.', 6); }
+      if (this.rng.chance(0.08 * (1 - illnessResistOf(o)))) { o.illness = 60; this.feedback(o, 'You feel feverish and weak. You have fallen ill.', 'event'); this.remember(o, 'episodic', 'I fell ill with a fever after being near sick people.', 6); }
     }
   }
 
@@ -656,13 +681,16 @@ export class Simulation {
   // ======================================================== perception (limited knowledge)
   visionRadius(a: Agent): number {
     if (a.sleeping) return 2;
-    let r = 10 - darkness(this.tick) * 5;
+    const dk = darkness(this.tick) * (hasNightVision(a) ? 0.15 : 1);
+    let r = 10 - dk * 5;
+    if (dk > 0.3 && this.inFlare(a.x, a.y)) r += 4;
     if (this.weather.kind === 'fog') r -= 4; else if (this.weather.kind === 'rain' || this.weather.kind === 'storm') r -= 2;
     if (darkness(this.tick) > 0.5 && (this.nearLitFire(a.x, a.y, 4) || carriesLight(a))) r += 2.5;
     r += visionBonus(a) * (darkness(this.tick) > 0.5 ? 0.4 : 1);
     const s = this.world.structureAt(Math.floor(a.x), Math.floor(a.y));
     if (s && s.type === 'watchtower' && s.complete) r += 8;
     else if (a.task?.data?.onTower) r += 8;
+    if (this.inSmoke(a.x, a.y)) return 2;
     return Math.max(3, r);
   }
 
@@ -744,7 +772,7 @@ export class Simulation {
       const o = this.agentById.get(id)!;
       if (!o.alive) continue;
       const d = Math.hypot(o.x - a.x, o.y - a.y);
-      if (d > r) continue;
+      if (d > r || !this.canSee(a, o, r)) continue;
       const k = a.knownAgents[id];
       const g = o.groupId ? this.groups.get(o.groupId) : undefined;
       const doing = describeVisibleActivity(this, o);
@@ -840,7 +868,9 @@ export class Simulation {
 
   // ======================================================== world upkeep
   private turret(s: Structure) {
-    const ammo = s.inventory.rifle_rounds ? 'rifle_rounds' : s.inventory.bullets ? 'bullets' : null;
+    const target0 = (x: number, y: number) => ({ x, y, anim: 'idle', id: s.id });
+    const fake = { inventory: s.inventory } as Agent;
+    const ammo = ammoOptions(fake, 'rifle_rounds')[0] ?? ammoOptions(fake, 'bullets')[0] ?? null;
     if (!ammo) return;
     const cx = s.x + 0.5, cy = s.y + 0.5;
     let target: Agent | null = null, bd = 8.5;
@@ -848,7 +878,7 @@ export class Simulation {
       const a = this.agentById.get(id)!;
       if (!a.alive || this.isFriendlyTo(a, s)) continue;
       const d = Math.hypot(a.x - cx, a.y - cy);
-      if (d >= bd || this.world.obstruction(cx + (a.x - cx) / (d || 1) * 0.75, cy + (a.y - cy) / (d || 1) * 0.75, a.x, a.y) >= 1) continue;
+      if (d >= bd || !this.canSee({ ...target0(cx, cy), inventory: {} } as any, a, 9) || this.world.obstruction(cx + (a.x - cx) / (d || 1) * 0.75, cy + (a.y - cy) / (d || 1) * 0.75, a.x, a.y) >= 1) continue;
       bd = d; target = a;
     }
     const lastTarget = (s as any).turretTarget as string | undefined;
@@ -867,7 +897,8 @@ export class Simulation {
       if (owner && owner.alive && owner.id !== target.id) this.feedback(owner, `Your auto-turret at (${s.x},${s.y}) is firing at ${this.nameFor(owner, target.id)}.`, 'event');
     }
     if (!this.rng.chance(0.55)) return;
-    const dmg = (ammo === 'rifle_rounds' ? 16 : 11) * this.config.combatLethality * (1 - armorOf(target));
+    const ad = ITEMS[ammo];
+    const dmg = ((ad.ammoFamily ?? ammo) === 'rifle_rounds' ? 16 : 11) * (ad.ammoMul ?? 1) * this.config.combatLethality * (1 - armorOf(target) * (1 - (ad.pierce ?? 0)));
     if (this.rng.chance(0.3)) target.bleeding = Math.min(3, target.bleeding + 1);
     damageAgent(this, target, dmg, null, null, 'auto-turret');
   }
@@ -966,7 +997,7 @@ export class Simulation {
       tick: this.tick, nextEventId: this.nextEventId, nextId: this.nextId, rng: this.rng.state(),
       weather: this.weather, zone: this.zone, counters: this.counters, ended: this.ended, fishStock: this.fishStock, diseaseUntil: this.diseaseUntil,
       interventions: this.interventions,
-      explosions: this.explosions, nextDropTick: this.nextDropTick, dropCount: this.dropCount, lastSeasonIndex: this.lastSeasonIndex,
+      explosions: this.explosions, zones: this.zones, nextDropTick: this.nextDropTick, dropCount: this.dropCount, lastSeasonIndex: this.lastSeasonIndex,
       drops: this.world.containers.filter((c) => c.ruinId === 'drop'),
       agents: this.agents.map((a) => ({ ...a, explored: Buffer.from(a.explored).toString('base64') as any, pending: false })),
       groups: [...this.groups.values()], proposals: [...this.proposals.values()], conversations: [...this.conversations.values()].filter((c) => c.active || this.tick - c.lastTick < 1440),
@@ -982,7 +1013,7 @@ export class Simulation {
     this.tick = s.tick; this.nextEventId = s.nextEventId; this.nextId = s.nextId; this.rng = new Rng(s.rng);
     this.weather = s.weather; this.zone = s.zone; this.counters = { ...newCounters(), ...s.counters }; this.ended = s.ended;
     this.fishStock = s.fishStock; this.diseaseUntil = s.diseaseUntil ?? 0; this.interventions = s.interventions ?? [];
-    this.explosions = s.explosions ?? []; this.nextDropTick = s.nextDropTick ?? -1; this.dropCount = s.dropCount ?? 0; this.lastSeasonIndex = s.lastSeasonIndex ?? 0;
+    this.explosions = s.explosions ?? []; this.zones = s.zones ?? []; this.nextDropTick = s.nextDropTick ?? -1; this.dropCount = s.dropCount ?? 0; this.lastSeasonIndex = s.lastSeasonIndex ?? 0;
     for (const c of s.drops ?? []) if (!this.world.containers.some((x) => x.id === c.id)) this.world.containers.push(c);
     this.agents = s.agents.map((a: any) => ({ ...a, explored: new Uint8Array(Buffer.from(a.explored, 'base64')), pending: false }));
     for (const a of this.agents) { this.agentById.set(a.id, a); if (a.alive) this.world.updateAgentCell(a.id, a.x, a.y); }
@@ -1008,7 +1039,7 @@ export interface SimulationSave {
   tick: number; nextEventId: number; nextId: number; rng: number[];
   weather: Simulation['weather']; zone: Simulation['zone']; counters: Counters; ended: string | null; fishStock: number[]; diseaseUntil: number;
   interventions: Simulation['interventions'];
-  explosions?: Simulation['explosions']; nextDropTick?: number; dropCount?: number; lastSeasonIndex?: number; drops?: any[];
+  explosions?: Simulation['explosions']; zones?: Simulation['zones']; nextDropTick?: number; dropCount?: number; lastSeasonIndex?: number; drops?: any[];
   agents: any[]; groups: Group[]; proposals: Proposal[]; conversations: Conversation[]; agreements: Agreement[]; settlements: Settlement[];
   nodes: [number, number, number][];
   containers: { id: string; inventory: Record<string, number>; searchedBy: string[] }[];

@@ -33,6 +33,25 @@ function itemStats(i: ItemDef): string {
   if (i.gatherMul) p.push(Object.entries(i.gatherMul).map(([k, v]) => `${k} ×${v}`).join(' '));
   if (i.vision) p.push(`+${i.vision} sight`);
   if (i.light) p.push('light');
+  if (i.ammoFamily && i.ammoFamily !== i.id) p.push(`loads as ${i.ammoFamily}`);
+  if (i.ammoMul && i.ammoMul !== 1) p.push(`dmg ×${i.ammoMul}`);
+  if (i.pierce) p.push(`pierces ${Math.round(i.pierce * 100)}% armour`);
+  if (i.structMul) p.push(`×${i.structMul} vs structures`);
+  if (i.incendiary) p.push('incendiary');
+  if (i.breakMul) p.push(`breaking ×${i.breakMul}`);
+  if (i.lockMul) p.push(`locks ×${i.lockMul}${i.id === 'lockpick' ? ' silently' : ''}`);
+  if (i.guard) p.push(`shield ${Math.round(i.guard * 100)}%`);
+  if (i.carryBonus) p.push(`+${i.carryBonus} carry`);
+  if (i.waterCap) p.push(`holds ${i.waterCap} water`);
+  if (i.bedroll) p.push('sleep outdoors');
+  if (i.fishMul) p.push(`fishing ×${i.fishMul}`);
+  if (i.stealth) p.push(`seen at ${Math.round(i.stealth * 100)}% range`);
+  if (i.nightVision) p.push('night vision');
+  if (i.mod) p.push([i.mod.range ? `range ×${i.mod.range}` : '', i.mod.hit ? `+${Math.round(i.mod.hit * 100)}% aim` : '', i.mod.quiet ? 'quiet shots' : ''].filter(Boolean).join(' '));
+  if (i.energy) p.push(`+${i.energy} energy`);
+  if (i.warms) p.push(`warms ${i.warms}`);
+  if (i.illnessResist) p.push(`${Math.round(i.illnessResist * 100)}% illness protection`);
+  if (i.zone) p.push(`${i.zone.kind} r${i.zone.radius} ${i.zone.minutes}m`);
   p.push(`w${i.weight}`);
   return `${i.id} [${p.join(', ')}]`;
 }
@@ -40,7 +59,7 @@ function itemStats(i: ItemDef): string {
 function itemList(): string {
   const cats: [string, (i: ItemDef) => boolean][] = [
     ['Weapons', (i) => i.category === 'weapon'], ['Ammunition', (i) => i.category === 'ammo'], ['Armour and clothing', (i) => i.category === 'armor'],
-    ['Tools', (i) => i.category === 'tool'], ['Food and drink', (i) => i.category === 'food' || i.category === 'drink'], ['Medical', (i) => i.category === 'medical'],
+    ['Tools and shields', (i) => i.category === 'tool'], ['Weapon attachments', (i) => i.category === 'attachment'], ['Food and drink', (i) => i.category === 'food' || i.category === 'drink'], ['Medical', (i) => i.category === 'medical'],
   ];
   const lines = cats.map(([h, f]) => `  ${h}: ${Object.values(ITEMS).filter(f).map(itemStats).join(', ')}`);
   const listed = new Set(Object.values(ITEMS).filter((i) => cats.some(([, f]) => f(i))).map((i) => i.id));
@@ -70,7 +89,7 @@ WORLD RULES
 - Materials: wood (trees), stone (rocks), metal_ore and sulfur_ore (rock outcrops, mostly near the mountains; need any pickaxe), hq_ore (rare high-grade ore beside the cliffs; needs a metal pickaxe or jackhammer), scrap (ruins, the works), herbs (medicine at a campfire), cloth and leather (ruins, animals), bone and animal fat (animals).
 - Technology: tools and weapons come in tiers. T0 primitive gear is made anywhere from wood, stone, bone and cloth. Ore must be smelted at a furnace (metal_ore → metal, sulfur_ore → sulfur, hq_ore → hq_metal, wood → charcoal). Charcoal + sulfur make gunpowder, which makes ammunition and explosives. T1 salvage gear needs a workshop, T2 an advanced_workshop and T3 an engineering_bench; a better workbench also makes everything a lower one makes. Components (pipes, springs, gears, gun_frame, electronics) are salvaged from ruins or made at the higher benches. Better tools gather much faster (multipliers listed below; you automatically use the best tool you carry).
 - Ruined towns hold containers with finite salvage: food, medicine, tools, components and rare weapons.
-- You can carry ${40} weight units (w = weight each). You wear one body armour and one head armour; their protection combines. Heavy armour slows you; some clothing keeps you warm. Guns use ammunition; shotguns lose power with distance; automatic weapons fire fast but less accurately.
+- You can carry ${40} weight units (w = weight each); a backpack adds more. You wear one body armour and one head armour; their protection combines, and a shield in your pack adds more. Heavy armour and heavy weapons slow you; some clothing keeps you warm, protects against illness, hides you (camouflage) or lets you see at night. Guns, bows and slings use ammunition of a family ("loads as"): you automatically fire the best rounds you carry (high-velocity rounds pierce armour, incendiary rounds burn wood, explosive rounds chew through walls). Shotguns lose power with distance (slugs much less); automatic weapons fire fast but less accurately; attachments you carry (scope, laser sight, silencer) apply to your firearm. Hot food and drink warm you; coffee and some medicine restore energy. Smoke grenades hide everyone inside the cloud; flares light up an area at night.
 - Items:
 ${items}
 - Crafting recipes (craft {item: the recipe id or item}):
