@@ -1,4 +1,5 @@
 import { ANIMALS, MINUTES_PER_DAY, T, darkness } from '../../shared/catalog';
+import { armorOf, carriesLight } from './gear';
 import type { Simulation } from './simulation';
 import type { Animal } from './types';
 import { damageAgent, faceTowards } from './combat';
@@ -50,7 +51,7 @@ export function updateAnimals(sim: Simulation) {
       for (const id of sim.world.agentsNear(an.x, an.y, 7)) {
         const a = sim.agentById.get(id)!;
         if (!a.alive) continue;
-        if (sim.nearLitFire(a.x, a.y, 3)) continue; // fire deters wolves
+        if (sim.nearLitFire(a.x, a.y, 3) || carriesLight(a)) continue; // fire (or a torch) deters wolves
         const d = Math.hypot(a.x - an.x, a.y - an.y);
         if (d < bd) { bd = d; best = id; }
       }
@@ -80,7 +81,7 @@ export function updateAnimals(sim: Simulation) {
             if (a.combatStance === 'fight' || a.equipped.weapon) sim.reflexAction(a, { type: 'attack', target: an.id });
             else sim.reflexAction(a, { type: 'flee' });
           }
-          const dmg = def.damage * (0.7 + sim.rng.next() * 0.6) * sim.config.combatLethality * (1 - (a.equipped.armor ? 0.25 : 0));
+          const dmg = def.damage * (0.7 + sim.rng.next() * 0.6) * sim.config.combatLethality * (1 - armorOf(a));
           (an as any).dealt = ((an as any).dealt ?? 0) + dmg;
           damageAgent(sim, a, dmg, null, null, `${an.kind} attack`);
           if (!a.alive) an.targetAgent = null;

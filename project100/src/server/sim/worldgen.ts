@@ -461,7 +461,12 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
       else if (rng.chance(0.012 * food) && nearTerrain(x, y, 3, (tt, ii) => fresh[ii] === 1)) addNode('herb', x, y, 3, 1);
     } else if (t === T.ROCK) {
       const nearM = nearTerrain(x, y, 3, (tt) => tt === T.MOUNTAIN);
-      if (nearM && rng.chance(0.045)) addNode('ore', x, y, 10, 0);
+      const r = rng.next();
+      if (nearM && r < 0.012 && nearTerrain(x, y, 2, (tt) => tt === T.MOUNTAIN)) addNode('hq_ore', x, y, 6, 0);
+      else if (nearM && r < 0.052) addNode('ore', x, y, 12, 0);
+      else if (nearM && r < 0.082) addNode('sulfur_ore', x, y, 10, 0);
+      else if (!nearM && r < 0.008) addNode('ore', x, y, 8, 0);
+      else if (!nearM && r < 0.014) addNode('sulfur_ore', x, y, 8, 0);
       else if (rng.chance(0.09)) addNode('rock', x, y, 8, 0);
       else if (rng.chance(0.02)) addNode('pine', x, y, 6, 0.5);
     } else if (t === T.DIRT) {

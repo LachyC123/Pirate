@@ -20,7 +20,7 @@ export const ACTION_TYPES = [
   // construction
   'build', 'contribute', 'repair', 'upgrade', 'lock',
   // conflict
-  'attack', 'attack_structure', 'force_open', 'blast', 'surrender',
+  'attack', 'attack_structure', 'throw', 'force_open', 'blast', 'surrender',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 

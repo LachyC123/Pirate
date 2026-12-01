@@ -3,12 +3,13 @@ import { MAP_SIZES, type ExperimentConfig } from '../../shared/config';
 import { ITEMS, STRUCTURES, NODES, MINUTES_PER_DAY, T, darkness, timeOfDay, itemWeight, CARRY_CAPACITY, seasonAt, type Skill, type Season } from '../../shared/catalog';
 import { lootFor } from './loot';
 import { damageAgent } from './combat';
+import { armorOf, warmthOf, carriesLight, visionBonus } from './gear';
 import { QUICK_ACTIONS, type Decision } from '../../shared/decision';
 import { generateWorld } from './worldgen';
 import { World } from './world';
 import { createAgents, emptyRelationship } from './agents';
 import { MemoryBank, type MemoryKind } from '../memory/memory';
-import type { Agent, Agreement, Conversation, Group, Proposal, Relationship, Settlement, Task, WorldEvent, Action } from './types';
+import type { Agent, Agreement, Conversation, Group, Proposal, Relationship, Settlement, Task, WorldEvent, Action, Structure } from './types';
 import { beginAction, stepTask, cancelTask, destroyStructure } from './actions';
 import { updateAnimals } from './wildlife';
 import { socialUpkeep } from './social';
@@ -18,7 +19,7 @@ import { computeTerritory, detectSettlements } from './territory';
 export interface SimListeners {
   event?: (e: WorldEvent) => void;
   speech?: (agentId: string, text: string, kind: 'say' | 'think') => void;
-  fx?: (kind: 'arrow' | 'bullet' | 'hit' | 'death' | 'explosion', x: number, y: number, x2?: number, y2?: number) => void;
+  fx?: (kind: 'arrow' | 'bullet' | 'hit' | 'death' | 'explosion' | 'throw' | 'rocket' | 'fire', x: number, y: number, x2?: number, y2?: number) => void;
   message?: (conversationId: string, m: { tick: number; speakerId: string; text: string; addressee: string | null; hearers: string[] }) => void;
 }
 
@@ -72,7 +73,7 @@ export class Simulation {
   difficultyScale = 1;
   interventions: { tick: number; type: string; detail: string }[] = [];
   recentEvents: WorldEvent[] = [];
-  explosions: { x: number; y: number; at: number; target: string | null; by: string | null }[] = [];
+  explosions: { x: number; y: number; at: number; target: string | null; by: string | null; item?: string }[] = [];
   nextDropTick = -1;
   dropCount = 0;
   lastSeasonIndex = -1;
@@ -201,6 +202,7 @@ export class Simulation {
   ensureEquipValid(a: Agent) {
     if (a.equipped.weapon && !a.inventory[a.equipped.weapon]) a.equipped.weapon = null;
     if (a.equipped.armor && !a.inventory[a.equipped.armor]) a.equipped.armor = null;
+    if (a.equipped.head && !a.inventory[a.equipped.head]) a.equipped.head = null;
   }
   skillUp(a: Agent, s: Skill, amt = 0.15) { a.skills[s] = Math.min(100, a.skills[s] + amt * (1 + a.personality.curiosity / 200)); }
 
@@ -466,21 +468,34 @@ export class Simulation {
     this.explosions = this.explosions.filter((e) => e.at > this.tick);
     for (const e of due) {
       const by = e.by ? this.agentById.get(e.by) ?? null : null;
-      this.counters.explosions++;
-      this.listeners.fx?.('explosion', e.x, e.y);
-      this.emit({ type: 'explosion', text: `An explosion went off at (${Math.round(e.x)},${Math.round(e.y)})${by ? `, set by ${by.name}` : ''}.`, importance: 6, actors: by ? [by.id] : [], x: e.x, y: e.y, radius: 30, wtext: 'A loud explosion went off nearby.', witnessTrigger: 'immediate_threat' });
+      const item = e.item ?? 'satchel_charge';
+      const ex = ITEMS[item]?.explosive ?? { agent: 45, structure: 260, radius: 3 };
+      const R = ex.radius;
+      const fire = !!ex.fire;
+      if (!fire) this.counters.explosions++;
+      this.listeners.fx?.(fire ? 'fire' : 'explosion', e.x, e.y);
+      const what = fire ? 'A fire bomb burst into flames' : 'An explosion went off';
+      this.emit({ type: fire ? 'fire_bomb' : 'explosion', text: `${what} at (${Math.round(e.x)},${Math.round(e.y)})${by ? `, ${fire ? 'thrown' : 'set off'} by ${by.name}` : ''}.`, importance: fire ? 5 : 6, actors: by ? [by.id] : [], x: e.x, y: e.y, radius: fire ? 14 : 30, wtext: fire ? 'Someone threw a fire bomb nearby.' : 'A loud explosion went off nearby.', witnessTrigger: 'immediate_threat', data: { item } });
       for (const s of [...this.world.structures.values()]) {
         const d = this.distToStructure(e.x, e.y, s);
-        if (d > 2) continue;
-        s.hp -= s.id === e.target ? 260 : 110 * (1 - d / 2.5);
+        if (d > R - 0.5 && s.id !== e.target) continue;
+        let dmg = s.id === e.target || d < 0.6 ? ex.structure : ex.structure * 0.45 * Math.max(0, 1 - d / (R + 0.5));
+        if (fire) dmg *= (s.tier ?? 0) === 0 ? 1 : (s.tier ?? 0) === 1 ? 0.15 : 0; // fire only really burns wood
+        if (dmg <= 0) continue;
+        s.hp -= dmg;
         this.dirty.structures = true;
-        if (s.hp <= 0) destroyStructure(this, s, by, 'blew up');
+        if (s.hp <= 0) destroyStructure(this, s, by, fire ? 'burned down' : 'blew up');
       }
-      for (const id of this.world.agentsNear(e.x, e.y, 3)) {
+      for (const id of this.world.agentsNear(e.x, e.y, Math.ceil(R))) {
         const a = this.agentById.get(id)!;
         const d = Math.hypot(a.x - e.x, a.y - e.y);
-        if (!a.alive || d > 3) continue;
-        damageAgent(this, a, 45 * (1 - d / 3.5) * this.config.combatLethality, by && by.id !== a.id ? by : null, 'satchel_charge', 'explosion');
+        if (!a.alive || d > R) continue;
+        damageAgent(this, a, ex.agent * (1 - d / (R + 0.5)) * this.config.combatLethality * (1 - armorOf(a) * 0.5), by && by.id !== a.id ? by : null, item, fire ? 'burns' : 'explosion');
+      }
+      for (const an of this.world.animals) {
+        if (an.hp <= 0) continue;
+        const d = Math.hypot(an.x - e.x, an.y - e.y);
+        if (d <= R) { an.hp -= ex.agent * (1 - d / (R + 0.5)); an.fleeFrom = by?.id ?? an.fleeFrom; }
       }
     }
   }
@@ -507,7 +522,7 @@ export class Simulation {
     if (coldNight && exposed) {
       const wet = this.weather.kind === 'rain' ? 1.6 : this.weather.kind === 'storm' ? 2.4 : 1;
       const seasonal = season === 'winter' ? (isNight ? 1.6 : 0.6) : season === 'autumn' && isNight ? 1.25 : season === 'summer' ? 0.6 : 1;
-      a.cold = Math.min(100, a.cold + 0.09 * ds * wet * seasonal * (a.inventory.cloth ? 0.85 : 1) * (a.equipped.armor ? 0.85 : 1));
+      a.cold = Math.min(100, a.cold + 0.09 * ds * wet * seasonal * (a.inventory.cloth ? 0.9 : 1) * (1 - warmthOf(a)));
     } else {
       a.cold = Math.max(0, a.cold - (exposed ? 0.12 : 0.35));
     }
@@ -643,7 +658,8 @@ export class Simulation {
     if (a.sleeping) return 2;
     let r = 10 - darkness(this.tick) * 5;
     if (this.weather.kind === 'fog') r -= 4; else if (this.weather.kind === 'rain' || this.weather.kind === 'storm') r -= 2;
-    if (darkness(this.tick) > 0.5 && this.nearLitFire(a.x, a.y, 4)) r += 2;
+    if (darkness(this.tick) > 0.5 && (this.nearLitFire(a.x, a.y, 4) || carriesLight(a))) r += 2.5;
+    r += visionBonus(a) * (darkness(this.tick) > 0.5 ? 0.4 : 1);
     const s = this.world.structureAt(Math.floor(a.x), Math.floor(a.y));
     if (s && s.type === 'watchtower' && s.complete) r += 8;
     else if (a.task?.data?.onTower) r += 8;
@@ -685,6 +701,8 @@ export class Simulation {
         const s = w.structureAt(x, y);
         if (s && !seenStruct.has(s.id)) {
           seenStruct.add(s.id);
+          // spike traps are hidden: only their owners' side or someone right beside one notices it
+          if (s.type === 'spike_trap' && s.complete && !this.isFriendlyTo(a, s) && dx * dx + dy * dy > 2) continue;
           a.knownStructures[s.id] = { type: s.type, x: s.x, y: s.y, owner: s.ownerId, group: s.groupId, seen: this.tick, complete: s.complete };
         }
       }
@@ -780,7 +798,7 @@ export class Simulation {
     const inv = { ...a.inventory };
     const corpseId = this.newId('corpse');
     this.world.corpses.set(corpseId, { id: corpseId, agentId: a.id, name: a.name, x: a.x, y: a.y, diedTick: this.tick, inventory: inv, buried: false });
-    a.inventory = {}; a.equipped = { weapon: null, armor: null };
+    a.inventory = {}; a.equipped = { weapon: null, armor: null, head: null };
     this.counters.deathsByCause[cause] = (this.counters.deathsByCause[cause] ?? 0) + 1;
     const killer = killerId ? this.agentById.get(killerId) : undefined;
     if (killer) { killer.stats.kills++; this.counters.kills++; }
@@ -821,9 +839,75 @@ export class Simulation {
   }
 
   // ======================================================== world upkeep
+  private turret(s: Structure) {
+    const ammo = s.inventory.rifle_rounds ? 'rifle_rounds' : s.inventory.bullets ? 'bullets' : null;
+    if (!ammo) return;
+    const cx = s.x + 0.5, cy = s.y + 0.5;
+    let target: Agent | null = null, bd = 8.5;
+    for (const id of this.world.agentsNear(cx, cy, 9)) {
+      const a = this.agentById.get(id)!;
+      if (!a.alive || this.isFriendlyTo(a, s)) continue;
+      const d = Math.hypot(a.x - cx, a.y - cy);
+      if (d >= bd || this.world.obstruction(cx + (a.x - cx) / (d || 1) * 0.75, cy + (a.y - cy) / (d || 1) * 0.75, a.x, a.y) >= 1) continue;
+      bd = d; target = a;
+    }
+    const lastTarget = (s as any).turretTarget as string | undefined;
+    if (!target) { if (lastTarget) (s as any).turretTarget = undefined; return; }
+    s.inventory[ammo]--; if (s.inventory[ammo] <= 0) delete s.inventory[ammo];
+    this.consumed(ammo, 1);
+    this.listeners.fx?.('bullet', cx, cy - 0.5, target.x, target.y);
+    if (lastTarget !== target.id) {
+      (s as any).turretTarget = target.id;
+      const owner = s.ownerId ? this.agentById.get(s.ownerId) : undefined;
+      this.feedback(target, `An auto-turret at (${s.x},${s.y}) is shooting at you! Get out of its line of sight (8 tiles).`, 'event');
+      this.remember(target, 'episodic', `An auto-turret${owner ? ` belonging to ${this.nameFor(target, owner.id)}` : ''} shot at me at (${s.x},${s.y}).`, 7, 'witnessed');
+      this.trigger(target, 'attacked');
+      this.counters.attacks++;
+      this.emit({ type: 'turret', text: `${owner ? owner.name + "'s" : 'An'} auto-turret opened fire on ${target.name}.`, importance: 5, actors: owner ? [target.id, owner.id] : [target.id], x: s.x, y: s.y, radius: 12, wtext: 'An auto-turret opened fire on {0}.', witnessTrigger: 'immediate_threat' });
+      if (owner && owner.alive && owner.id !== target.id) this.feedback(owner, `Your auto-turret at (${s.x},${s.y}) is firing at ${this.nameFor(owner, target.id)}.`, 'event');
+    }
+    if (!this.rng.chance(0.55)) return;
+    const dmg = (ammo === 'rifle_rounds' ? 16 : 11) * this.config.combatLethality * (1 - armorOf(target));
+    if (this.rng.chance(0.3)) target.bleeding = Math.min(3, target.bleeding + 1);
+    damageAgent(this, target, dmg, null, null, 'auto-turret');
+  }
+
+  isFriendlyTo(a: Agent, s: Structure): boolean {
+    if (this.canPassGate(a, s)) return true;
+    const o = s.ownerId ? this.agentById.get(s.ownerId) : undefined;
+    return !!(o && o.groupId && o.groupId === a.groupId);
+  }
+
   private structureUpkeep() {
-    for (const s of this.world.structures.values()) {
+    for (const s of [...this.world.structures.values()]) {
       if (!s.complete) continue;
+      if (s.type === 'furnace' && s.litUntil && s.litUntil === this.tick) this.dirty.structures = true;
+      if (s.type === 'spike_trap') {
+        for (const id of this.world.agentsNear(s.x + 0.5, s.y + 0.5, 1)) {
+          const a = this.agentById.get(id)!;
+          if (!a.alive || Math.floor(a.x) !== s.x || Math.floor(a.y) !== s.y || this.isFriendlyTo(a, s)) continue;
+          const owner = s.ownerId ? this.agentById.get(s.ownerId) ?? null : null;
+          a.bleeding = Math.min(3, a.bleeding + 2);
+          this.feedback(a, `You stepped on hidden spikes at (${s.x},${s.y})!`, 'event');
+          this.remember(a, 'episodic', `I stepped on a hidden spike trap at (${s.x},${s.y}).`, 7, 'witnessed');
+          this.trigger(a, 'attacked');
+          this.emit({ type: 'trap', text: `${a.name} stepped on ${owner ? owner.name + "'s" : 'a'} spike trap.`, importance: 5, actors: owner ? [a.id, owner.id] : [a.id], x: s.x, y: s.y, radius: 8, wtext: '{0} stepped on a hidden spike trap.' });
+          if (owner && owner.alive) this.feedback(owner, `Your spike trap at (${s.x},${s.y}) caught ${this.nameFor(owner, a.id)}.`, 'event');
+          damageAgent(this, a, 30 * this.config.combatLethality * (1 - armorOf(a) * 0.5), null, null, 'spike trap');
+          destroyStructure(this, s, null, 'was sprung');
+          break;
+        }
+        continue;
+      }
+      if (s.type === 'auto_turret' && this.tick % 2 === 0) { this.turret(s); continue; }
+      if (s.type === 'rain_collector' && this.tick % 60 === 0) {
+        const rain = this.weather.kind === 'storm' ? 3 : this.weather.kind === 'rain' ? 2 : this.weather.kind === 'fog' ? 0.5 : 0.25;
+        const acc = ((s as any).waterAcc ?? 0) + rain * (this.season() === 'winter' ? 0.5 : 1);
+        const whole = Math.floor(acc);
+        (s as any).waterAcc = acc - whole;
+        if (whole > 0) { s.inventory.water = Math.min(10, (s.inventory.water ?? 0) + whole); }
+        continue;
+      }
       if (s.type === 'campfire' && s.litUntil && s.litUntil === this.tick) this.dirty.structures = true;
       if (s.type === 'campfire' && this.weather.kind === 'storm' && s.litUntil && s.litUntil > this.tick) s.litUntil -= 1;
       if (s.type === 'farm_plot' && s.cropReadyTick && s.cropReadyTick > this.tick && this.season() === 'winter') { s.cropReadyTick++; if (s.plantedTick) s.plantedTick++; continue; }

@@ -47,6 +47,10 @@ const CUES: Record<string, () => void> = {
   leadership: () => { tone(440, 0.3, 'triangle', 0.1); tone(554, 0.3, 'triangle', 0.1, 0.1); tone(659, 0.6, 'triangle', 0.1, 0.2); },
   construction_complete: () => { tone(880, 0.08, 'square', 0.03); tone(988, 0.12, 'square', 0.03, 0.08); },
   intervention: () => { tone(220, 0.6, 'sawtooth', 0.05, 0, 330); },
+  explosion: () => { tone(70, 0.9, 'sawtooth', 0.16, 0, 30); tone(45, 1.3, 'sine', 0.2, 0.05, 25); },
+  fire_bomb: () => { tone(160, 0.6, 'sawtooth', 0.06, 0, 90); },
+  turret: () => { for (let i = 0; i < 4; i++) tone(900, 0.03, 'square', 0.04, i * 0.09, 500); },
+  trap: () => { tone(330, 0.12, 'square', 0.06, 0, 120); },
 };
 
 export function setSound(on: boolean) {

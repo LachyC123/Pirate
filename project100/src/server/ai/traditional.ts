@@ -5,10 +5,11 @@
  * It is clearly labelled everywhere and never presented as language-model intelligence.
  */
 import type { Decision, Action } from '../../shared/decision';
-import { ITEMS, NODES, STRUCTURES, LOCKABLE, darkness } from '../../shared/catalog';
+import { ITEMS, NODES, STRUCTURES, LOCKABLE, RECIPES, darkness, itemWeight } from '../../shared/catalog';
 import type { Simulation } from '../sim/simulation';
 import type { Agent } from '../sim/types';
 import { Rng } from '../../shared/rng';
+import { bestWeapon, bestArmor, hasToolFor } from '../sim/gear';
 
 /** The baseline answers a given person at most once every two hours, to avoid endless politeness loops. */
 const lastReply = new Map<string, number>();
@@ -145,6 +146,17 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
 
   // 5. basic infrastructure
   const owns = (type: string) => Object.values(a.knownStructures).some((s) => s.type === type && (s.owner === a.id || (s.group && s.group === a.groupId)));
+  // keep the pack from clogging: stash bulky materials in my own storage
+  if (sim.carryRoom(a) < 5) {
+    const keep: Record<string, number> = { wood: 10, stone: 8, metal: 12, metal_ore: 6, cloth: 6, leather: 6, sulfur_ore: 4 };
+    const bulky = Object.entries(a.inventory).filter(([k, v]) => ITEMS[k]?.category === 'material' && v > (keep[k] ?? 0)).map(([k, v]) => ({ item: k, quantity: v - (keep[k] ?? 0) }));
+    const mineS = Object.entries(a.knownStructures).map(([id]) => sim.world.structures.get(id)).filter((st) => st && STRUCTURES[st.type].storage && (st.ownerId === a.id || (st.groupId && st.groupId === a.groupId)) && Math.hypot(st.x - a.x, st.y - a.y) < 50);
+    const chest = mineS.find((st) => st!.complete && itemWeight(st!.inventory) < STRUCTURES[st!.type].storage! - 8);
+    if (chest && bulky.length) return d({ type: 'store', target: chest.id, items: bulky.slice(0, 6) }, 'My pack is too heavy; store materials.', 'Store materials');
+    if (!chest && !mineS.some((st) => !st!.complete) && (a.inventory.wood ?? 0) >= 6) return d({ type: 'build', structure: 'storage_chest' }, 'I need somewhere to keep my things.', 'Build storage');
+    const heavy = bulky.sort((p, q) => (ITEMS[q.item].weight * q.quantity) - (ITEMS[p.item].weight * p.quantity))[0];
+    if (heavy) return d({ type: 'drop', item: heavy.item, quantity: Math.ceil(heavy.quantity / 2) }, 'Too much to carry; leave some behind.', 'Lighten my load');
+  }
   if (!owns('campfire') && (a.inventory.wood ?? 0) >= 3 && (a.inventory.stone ?? 0) >= 2) return d({ type: 'build', structure: 'campfire' }, 'A campfire will keep me warm and let me cook.', 'Build a campfire');
   if (!owns('tent') && !owns('shelter') && !owns('house')) {
     if ((a.inventory.wood ?? 0) >= 8) return d({ type: 'build', structure: 'shelter' }, 'Build a shelter for the nights.', 'Build shelter');
@@ -154,6 +166,11 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
   if (site) {
     const st = sim.world.structures.get(site[0])!;
     const missing = Object.entries(STRUCTURES[st.type].materials).find(([k, v]) => (st.delivered[k] ?? 0) < v && (a.inventory[k] ?? 0) === 0);
+    if (missing) {
+      const need = missing[1] - (st.delivered[missing[0]] ?? 0);
+      const store = Object.entries(a.knownStructures).map(([id]) => sim.world.structures.get(id)).find((x) => x && x.complete && STRUCTURES[x.type].storage && (x.ownerId === a.id || (x.groupId && x.groupId === a.groupId)) && (x.inventory[missing[0]] ?? 0) > 0 && Math.hypot(x.x - a.x, x.y - a.y) < 50);
+      if (store) return d({ type: 'take', target: store.id, items: [{ item: missing[0], quantity: Math.min(need, store.inventory[missing[0]], Math.floor(sim.carryRoom(a) / (ITEMS[missing[0]].weight || 1))) }] }, `Fetch ${missing[0]} from my storage.`, 'Fetch materials', 'determined', [{ type: 'contribute', target: site[0] }]);
+    }
     if (missing && ['wood', 'stone'].includes(missing[0]) && knows(a, missing[0])) return d({ type: 'gather', resource: missing[0], quantity: Math.min(12, missing[1] - (st.delivered[missing[0]] ?? 0)) }, `Need ${missing[0]} for my construction.`, 'Gather materials', 'determined', [{ type: 'contribute', target: site[0] }]);
     if (!missing) return d({ type: 'contribute', target: site[0] }, 'Continue construction.', 'Build');
   }
@@ -161,8 +178,8 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
   if (foodStock < 6 && knows(a, 'berries')) return d({ type: 'gather', resource: 'berries', quantity: 10 }, 'Stock up on food.', 'Gather food');
   if ((a.inventory.wood ?? 0) < 8 && knows(a, 'wood')) return d({ type: 'gather', resource: 'wood', quantity: 10 }, 'Collect wood for building.', 'Gather wood');
   if ((a.inventory.stone ?? 0) < 2 && knows(a, 'stone') && !owns('campfire')) return d({ type: 'gather', resource: 'stone', quantity: 3 }, 'Collect stone for a fire pit.', 'Gather stone');
-  if (!a.equipped.weapon && (a.inventory.wood ?? 0) >= 2 && (a.inventory.stone ?? 0) >= 1) return d({ type: 'craft', item: 'spear' }, 'A spear for hunting and defence.', 'Craft a spear');
-  if (!a.inventory.canteen && (a.inventory.leather ?? 0) >= 2) return d({ type: 'craft', item: 'canteen' }, 'Make a canteen.', 'Craft');
+  const gear = progression(sim, a, d, owns);
+  if (gear) return gear;
 
   // 6. social behaviour driven by traits
   const others = sim.world.agentsNear(a.x, a.y, 7).filter((id) => id !== a.id && sim.agentById.get(id)!.alive);
@@ -179,8 +196,78 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
   const cont = Object.values(a.knownPlaces).find((p) => p.kind === 'container' && !p.name.includes('empty') && Math.hypot(p.x - a.x, p.y - a.y) < 40);
   if (cont) return d({ type: 'search', target: cont.id }, 'Search for supplies.', 'Scavenge');
   if (rng.chance(0.3 + P.curiosity / 200)) return d({ type: 'explore' }, 'See what lies beyond.', 'Explore', 'curious');
-  if (knows(a, 'wood')) return d({ type: 'gather', resource: 'wood', quantity: 6 }, 'Keep busy collecting wood.', 'Gather wood');
+  if (knows(a, 'wood') && (a.inventory.wood ?? 0) < 15) return d({ type: 'gather', resource: 'wood', quantity: 6 }, 'Keep busy collecting wood.', 'Gather wood');
   return d({ type: 'wait', minutes: 30 }, 'Rest a while.', 'Rest', 'calm');
+}
+
+type Mk = (action: Action, thought: string, stg: string, emotion?: string, then?: Action[]) => Decision;
+
+/** Climbs the technology ladder one sensible step at a time: tools, furnace, metal, workshop, better gear. */
+function progression(sim: Simulation, a: Agent, d: Mk, owns: (type: string) => boolean): Decision | null {
+  const P = a.personality, inv = a.inventory;
+  const has = (k: string, n = 1) => (inv[k] ?? 0) >= n;
+  const dmg = (id: string | null) => (id ? ITEMS[id]?.damage ?? 0 : 0) / (id ? ITEMS[id]?.cooldown ?? 2 : 2) * (id && (ITEMS[id]?.range ?? 1) > 3 ? 1.3 : 1);
+  // wield and wear the best things carried
+  const bw = bestWeapon(a);
+  if (bw && bw !== a.equipped.weapon && dmg(bw) > dmg(a.equipped.weapon)) return d({ type: 'equip', item: bw }, `The ${ITEMS[bw].name.toLowerCase()} is the best weapon I have.`, 'Arm myself');
+  for (const slot of ['body', 'head'] as const) {
+    const best = bestArmor(a, slot), cur = slot === 'body' ? a.equipped.armor : a.equipped.head;
+    if (best && best !== cur && (ITEMS[best].armor ?? 0) + (ITEMS[best].warmth ?? 0) * 0.3 > (cur ? (ITEMS[cur].armor ?? 0) + (ITEMS[cur].warmth ?? 0) * 0.3 : 0)) return d({ type: 'equip', item: best }, `Put on the ${ITEMS[best].name.toLowerCase()}.`, 'Protect myself');
+  }
+  // primitive tools
+  if (!hasToolFor(a, 'metal_ore', 'pickaxe') && has('wood', 2) && has('stone', 3)) return d({ type: 'craft', item: 'pickaxe' }, 'A stone pickaxe will let me mine ore.', 'Make tools');
+  if (!Object.keys(inv).some((k) => (ITEMS[k]?.gatherMul?.wood ?? 0) >= 2) && has('wood', 2) && has('stone', 2)) return d({ type: 'craft', item: 'axe' }, 'An axe will make woodcutting faster.', 'Make tools');
+  if (dmg(a.equipped.weapon) < 5 && has('wood', 2) && has('stone', 1)) return d({ type: 'craft', item: 'spear' }, 'A spear for hunting and defence.', 'Craft a spear');
+  if (!has('canteen') && has('leather', 2)) return d({ type: 'craft', item: 'canteen' }, 'Make a canteen.', 'Craft');
+  if (!a.equipped.head && has('leather', 3) && !has('leather', 8)) return d({ type: 'craft', item: 'hide_hood' }, 'A hood against the cold.', 'Make clothing');
+  if (!has('torch') && has('wood') && has('cloth') && has('animal_fat')) return d({ type: 'craft', item: 'torch' }, 'A torch for the nights.', 'Make a torch');
+  if (sim.tick < 1440 * 0.5 || P.ambition + P.curiosity + P.conscientiousness < 90) return null;
+  // furnace and metal (sites are placed early; materials are then delivered in loads, see "site" above)
+  const done = (type: string) => Object.entries(a.knownStructures).some(([id, ks]) => ks.type === type && (ks.owner === a.id || (ks.group && ks.group === a.groupId)) && sim.world.structures.get(id)?.complete);
+  const furnace = done('furnace');
+  if (!owns('furnace') && owns('campfire')) {
+    if (has('stone', 5) && has('wood', 4)) return d({ type: 'build', structure: 'furnace' }, 'A furnace will turn ore into metal.', 'Build a furnace');
+    if (!has('stone', 5) && knows(a, 'stone')) return d({ type: 'gather', resource: 'stone', quantity: 6 }, 'I need stone for a furnace.', 'Gather stone');
+    return null;
+  }
+  if (!furnace) return null;
+  const smelt = (ore: string, out: string): Decision | null => {
+    const n = Math.min(Math.floor((inv[ore] ?? 0) / 2), inv.wood ?? 0);
+    if (n >= 1) return d({ type: 'craft', item: out, quantity: n }, `Smelt my ${ore.replace('_', ' ')}.`, 'Smelt ore');
+    return null;
+  };
+  const sm = smelt('metal_ore', 'metal') ?? smelt('sulfur_ore', 'sulfur');
+  if (sm) return sm;
+  if (has('hq_ore') && has('wood', 2)) return d({ type: 'craft', item: 'hq_metal', quantity: Math.min(inv.hq_ore, Math.floor(inv.wood / 2)) }, 'Refine the high-grade ore.', 'Smelt ore');
+  const canMine = hasToolFor(a, 'metal_ore', 'pickaxe');
+  const workshop = done('workshop') || done('advanced_workshop') || done('engineering_bench');
+  const metalGoal = workshop ? 12 : 4;
+  if (!has('metal', metalGoal) && canMine && knows(a, 'metal_ore') && !has('metal_ore', 8)) return d({ type: 'gather', resource: 'metal_ore', quantity: 8 - (inv.metal_ore ?? 0) }, 'Mine metal ore to smelt.', 'Mine ore', 'determined');
+  if (!workshop) {
+    if (!owns('workshop') && has('metal', 4) && has('wood', 6)) return d({ type: 'build', structure: 'workshop' }, 'A workshop to make metal goods.', 'Build a workshop');
+    return null;
+  }
+  // workshop goods
+  const want: [string, string, () => boolean][] = [
+    ['metal_pickaxe', 'A metal pickaxe mines far faster.', () => !hasToolFor(a, 'hq_ore', 'metal_pickaxe')],
+    ['metal_axe', 'A metal axe cuts far faster.', () => !Object.keys(inv).some((k) => (ITEMS[k]?.gatherMul?.wood ?? 0) >= 3)],
+    ['metal_helmet', 'A helmet could save my life.', () => (ITEMS[a.equipped.head ?? '']?.armor ?? 0) < 0.15],
+    ['wooden_armor', 'Wooden armour for protection.', () => (ITEMS[a.equipped.armor ?? '']?.armor ?? 0) < 0.25 && P.courage + P.aggression > 90],
+    ['winter_coat', 'A warm coat for the cold.', () => sim.config.seasons && (ITEMS[a.equipped.armor ?? '']?.warmth ?? 0) < 0.5],
+    ['crossbow', 'A crossbow to hunt and defend myself.', () => dmg(a.equipped.weapon) < 6 && P.aggression + P.courage > 100],
+    ['machete', 'A machete for close fighting.', () => dmg(a.equipped.weapon) < 6],
+    ['lock', 'A lock for my storage.', () => !has('lock') && Object.values(a.knownStructures).some((s) => s.owner === a.id && LOCKABLE.has(s.type))],
+  ];
+  for (const [item, why, need] of want) {
+    if (!need() || has(item)) continue;
+    const r = RECIPES[item];
+    const missing = Object.entries(r.inputs).find(([k, q]) => (inv[k] ?? 0) < q);
+    if (!missing) return d({ type: 'craft', item }, why, 'Craft better gear');
+    if (missing[0] === 'wood' && knows(a, 'wood')) return d({ type: 'gather', resource: 'wood', quantity: Math.max(4, r.inputs.wood - (inv.wood ?? 0)) }, `Wood for a ${ITEMS[item].name.toLowerCase()}.`, 'Gather materials');
+    if (missing[0] === 'metal') continue; // keeps mining above
+  }
+  if (P.aggression > 55 && has('crossbow') && !has('arrows', 12) && has('wood') && has('stone')) return d({ type: 'craft', item: 'arrows', quantity: 3 }, 'Bolts for the crossbow.', 'Make ammunition');
+  return null;
 }
 
 function knows(a: Agent, resource: string): boolean {

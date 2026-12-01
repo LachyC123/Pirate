@@ -3,16 +3,22 @@ import type { Inventory } from './types';
 
 type Table = [item: string, chance: number, min: number, max: number][];
 
+/** Items that are never scaled by abundance (one is one). */
+const UNIQUE = new Set(['pistol', 'riot_vest', 'riot_helmet', 'revolver', 'smg', 'assault_rifle', 'pump_shotgun', 'bolt_rifle', 'rocket_launcher', 'hunting_rifle', 'double_barrel', 'plate_armor', 'heavy_helmet', 'electronics', 'gun_frame', 'demolition_charge', 'binoculars', 'medkit', 'syringe']);
+
 const TABLES: Record<string, Table> = {
-  supply_drop: [['canned_food', 0.9, 2, 4], ['medicine', 0.7, 1, 3], ['bandage', 0.8, 2, 4], ['metal', 0.6, 2, 5], ['lock', 0.5, 1, 2], ['satchel_charge', 0.35, 1, 2],
-    ['bow', 0.3, 1, 1], ['arrows', 0.5, 6, 12], ['sword', 0.15, 1, 1], ['pistol', 0.15, 1, 1], ['bullets', 0.45, 4, 10], ['riot_vest', 0.15, 1, 1], ['canteen', 0.4, 1, 1], ['seeds', 0.4, 3, 6]],
-  house: [['canned_food', 0.55, 1, 2], ['cloth', 0.5, 1, 3], ['seeds', 0.3, 2, 5], ['knife', 0.12, 1, 1], ['old_coin', 0.35, 2, 10], ['jewelry', 0.08, 1, 1], ['bandage', 0.25, 1, 2], ['canteen', 0.2, 1, 1], ['wood', 0.3, 2, 4]],
-  hospital: [['medicine', 0.7, 1, 3], ['bandage', 0.85, 2, 5], ['cloth', 0.5, 2, 4], ['canteen', 0.25, 1, 1], ['herbs', 0.2, 2, 4]],
-  warehouse: [['canned_food', 0.7, 2, 5], ['cloth', 0.6, 3, 6], ['seeds', 0.5, 3, 8], ['canteen', 0.4, 1, 2], ['hammer', 0.2, 1, 1], ['axe', 0.2, 1, 1], ['fishing_rod', 0.2, 1, 1], ['scrap', 0.3, 2, 4]],
-  factory: [['scrap', 0.8, 3, 6], ['metal', 0.4, 1, 3], ['hammer', 0.35, 1, 1], ['pickaxe', 0.35, 1, 1], ['axe', 0.25, 1, 1], ['bullets', 0.15, 3, 8], ['pistol', 0.05, 1, 1], ['riot_vest', 0.06, 1, 1], ['lock', 0.2, 1, 1], ['satchel_charge', 0.08, 1, 1]],
-  police: [['bullets', 0.5, 4, 12], ['pistol', 0.22, 1, 1], ['riot_vest', 0.25, 1, 1], ['bandage', 0.5, 1, 3], ['knife', 0.3, 1, 1], ['canned_food', 0.3, 1, 2], ['old_coin', 0.3, 3, 12], ['lock', 0.3, 1, 1]],
-  farmstead: [['seeds', 0.8, 4, 10], ['wheat', 0.5, 3, 8], ['hoe', 0.35, 1, 1], ['canteen', 0.3, 1, 1], ['canned_food', 0.3, 1, 2], ['cloth', 0.3, 1, 2]],
-  store: [['canned_food', 0.75, 2, 4], ['canteen', 0.4, 1, 2], ['fishing_rod', 0.3, 1, 1], ['knife', 0.25, 1, 1], ['bandage', 0.4, 1, 3], ['old_coin', 0.5, 5, 20], ['jewelry', 0.15, 1, 2], ['seeds', 0.4, 2, 5]],
+  supply_drop: [['canned_food', 0.9, 2, 4], ['medkit', 0.5, 1, 2], ['syringe', 0.45, 1, 3], ['bandage', 0.6, 2, 4], ['metal', 0.5, 5, 12], ['hq_metal', 0.45, 3, 8], ['lock', 0.4, 1, 2],
+    ['satchel_charge', 0.3, 1, 2], ['pipe_grenade', 0.3, 1, 2], ['gunpowder', 0.4, 6, 15], ['springs', 0.35, 1, 2], ['gears', 0.3, 1, 2], ['gun_frame', 0.15, 1, 1], ['electronics', 0.2, 1, 1],
+    ['revolver', 0.15, 1, 1], ['hunting_rifle', 0.12, 1, 1], ['smg', 0.07, 1, 1], ['assault_rifle', 0.05, 1, 1], ['bolt_rifle', 0.03, 1, 1], ['rocket_launcher', 0.02, 1, 1], ['rockets', 0.04, 1, 2],
+    ['bullets', 0.45, 8, 20], ['rifle_rounds', 0.35, 6, 15], ['shells', 0.3, 4, 10], ['riot_vest', 0.12, 1, 1], ['riot_helmet', 0.15, 1, 1], ['plate_armor', 0.05, 1, 1], ['heavy_helmet', 0.06, 1, 1],
+    ['binoculars', 0.15, 1, 1], ['winter_coat', 0.15, 1, 1], ['canteen', 0.3, 1, 1]],
+  house: [['canned_food', 0.55, 1, 2], ['cloth', 0.5, 1, 3], ['seeds', 0.3, 2, 5], ['knife', 0.12, 1, 1], ['old_coin', 0.35, 2, 10], ['jewelry', 0.08, 1, 1], ['bandage', 0.25, 1, 2], ['canteen', 0.2, 1, 1], ['wood', 0.3, 2, 4], ['torch', 0.15, 1, 1], ['springs', 0.04, 1, 1], ['pipes', 0.06, 1, 1]],
+  hospital: [['medicine', 0.7, 1, 3], ['bandage', 0.85, 2, 5], ['cloth', 0.5, 2, 4], ['canteen', 0.25, 1, 1], ['herbs', 0.2, 2, 4], ['medkit', 0.25, 1, 1], ['syringe', 0.3, 1, 2], ['electronics', 0.05, 1, 1]],
+  warehouse: [['canned_food', 0.7, 2, 5], ['cloth', 0.6, 3, 6], ['seeds', 0.5, 3, 8], ['canteen', 0.4, 1, 2], ['hammer', 0.2, 1, 1], ['axe', 0.2, 1, 1], ['fishing_rod', 0.2, 1, 1], ['scrap', 0.3, 2, 4], ['low_grade_fuel', 0.35, 3, 8], ['pipes', 0.25, 1, 2], ['gears', 0.12, 1, 1], ['winter_coat', 0.1, 1, 1]],
+  factory: [['scrap', 0.8, 3, 6], ['metal', 0.4, 1, 3], ['hammer', 0.35, 1, 1], ['pickaxe', 0.35, 1, 1], ['axe', 0.25, 1, 1], ['bullets', 0.15, 3, 8], ['pistol', 0.05, 1, 1], ['riot_vest', 0.06, 1, 1], ['lock', 0.2, 1, 1], ['satchel_charge', 0.08, 1, 1], ['pipes', 0.5, 1, 3], ['gears', 0.35, 1, 2], ['springs', 0.3, 1, 2], ['metal_pickaxe', 0.12, 1, 1], ['metal_axe', 0.1, 1, 1], ['low_grade_fuel', 0.3, 2, 6], ['electronics', 0.08, 1, 1], ['gun_frame', 0.04, 1, 1], ['metal_helmet', 0.1, 1, 1]],
+  police: [['bullets', 0.5, 4, 12], ['pistol', 0.22, 1, 1], ['revolver', 0.1, 1, 1], ['shells', 0.3, 3, 8], ['pump_shotgun', 0.03, 1, 1], ['smg', 0.02, 1, 1], ['riot_vest', 0.25, 1, 1], ['riot_helmet', 0.3, 1, 1], ['bandage', 0.5, 1, 3], ['knife', 0.3, 1, 1], ['canned_food', 0.3, 1, 2], ['old_coin', 0.3, 3, 12], ['lock', 0.3, 1, 1], ['binoculars', 0.12, 1, 1], ['electronics', 0.06, 1, 1], ['springs', 0.2, 1, 1]],
+  farmstead: [['seeds', 0.8, 4, 10], ['wheat', 0.5, 3, 8], ['hoe', 0.35, 1, 1], ['canteen', 0.3, 1, 1], ['canned_food', 0.3, 1, 2], ['cloth', 0.3, 1, 2], ['hunting_rifle', 0.04, 1, 1], ['rifle_rounds', 0.1, 3, 6], ['dried_meat', 0.3, 1, 3], ['animal_fat', 0.3, 2, 4], ['bone', 0.3, 2, 5]],
+  store: [['canned_food', 0.75, 2, 4], ['canteen', 0.4, 1, 2], ['fishing_rod', 0.3, 1, 1], ['knife', 0.25, 1, 1], ['bandage', 0.4, 1, 3], ['old_coin', 0.5, 5, 20], ['jewelry', 0.15, 1, 2], ['seeds', 0.4, 2, 5], ['torch', 0.3, 1, 2], ['low_grade_fuel', 0.25, 2, 5], ['binoculars', 0.06, 1, 1], ['winter_coat', 0.12, 1, 1]],
 };
 
 export function lootFor(kind: string, rng: Rng, abundance: number): Inventory {
@@ -21,7 +27,7 @@ export function lootFor(kind: string, rng: Rng, abundance: number): Inventory {
   const scale = Math.min(1.6, Math.max(0.3, abundance));
   for (const [item, chance, min, max] of table) {
     if (rng.chance(Math.min(0.97, chance * scale))) {
-      const q = Math.max(1, Math.round(rng.int(min, max) * (item === 'pistol' || item === 'riot_vest' ? 1 : scale)));
+      const q = Math.max(1, Math.round(rng.int(min, max) * (UNIQUE.has(item) ? 1 : scale)));
       inv[item] = (inv[item] ?? 0) + q;
     }
   }

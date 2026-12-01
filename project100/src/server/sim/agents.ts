@@ -66,6 +66,7 @@ export function createAgents(config: ExperimentConfig, world: World): Agent[] {
       inv[extra] = (inv[extra] ?? 0) + (extra === 'seeds' || extra === 'cloth' ? 3 : 1);
       if (inv.canteen) inv.water = 2;
     }
+    if (config.startingEquipment !== 'none') { inv.rock = 1; inv.torch = 1; } // everyone wakes with a rock and a torch
     for (const k of Object.keys(inv)) if (!inv[k]) delete inv[k];
     const a: Agent = {
       id, index: i, name: names[i], alive: true, bornTick: 0, deathTick: null, causeOfDeath: null,
@@ -80,7 +81,7 @@ export function createAgents(config: ExperimentConfig, world: World): Agent[] {
       x: sx + 0.5, y: sy + 0.5, facing: 0, anim: 'idle', path: null, pathIndex: 0, pathGoal: null,
       health: 100, satiety: rng.int(70, 85), hydration: rng.int(70, 85), energy: rng.int(80, 95), bleeding: 0, illness: 0, cold: 0,
       sleeping: false, sleepingIn: null, surrenderedTo: null, surrenderTick: 0,
-      inventory: inv, equipped: { weapon: null, armor: null }, currency: {},
+      inventory: inv, equipped: { weapon: null, armor: null, head: null }, currency: {},
       thought: '', emotion: 'uncertain', shortTermGoal: '', longTermGoal: '', beliefs: [], selfImage: '',
       combatStance: 'flee', reconsiderWhen: [], task: null, queue: [], suspendedQueue: null, feedback: [], triggers: ['first_awakening'],
       pending: false, pendingSince: 0, lastDecisionTick: -9999, decisionCount: 0, invalidDecisions: 0, failedActions: 0, completedActions: 0,
@@ -89,7 +90,7 @@ export function createAgents(config: ExperimentConfig, world: World): Agent[] {
       groupId: null, conversationId: null,
       stats: { foodEaten: 0, gathered: {}, given: 0, received: 0, damageDealt: 0, kills: 0, treated: 0, built: 0, conversations: 0, stolen: 0, trades: 0, raids: 0, farmed: 0, searched: 0 },
     };
-    for (const k of ['knife', 'axe', 'spear'] as const) if (a.inventory[k] && !a.equipped.weapon) a.equipped.weapon = k;
+    for (const k of ['knife', 'axe', 'spear', 'rock'] as const) if (a.inventory[k] && !a.equipped.weapon) a.equipped.weapon = k;
     return a;
   });
 }

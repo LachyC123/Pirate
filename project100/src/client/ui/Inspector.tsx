@@ -95,11 +95,11 @@ export function Inspector({ id }: { id: string }) {
               <h4>Inventory · equipment</h4>
               <div className="inv">
                 {Object.entries(d.inventory as Record<string, number>).map(([k, v]) => (
-                  <span className="slot" key={k} title={k} style={d.equipped.weapon === k || d.equipped.armor === k ? { borderColor: 'var(--accent)' } : undefined}><img src={itemIconUrl(k)} alt="" />{k.replace(/_/g, ' ')} <b>{v}</b></span>
+                  <span className="slot" key={k} title={k} style={d.equipped.weapon === k || d.equipped.armor === k || d.equipped.head === k ? { borderColor: 'var(--accent)' } : undefined}><img src={itemIconUrl(k)} alt="" />{k.replace(/_/g, ' ')} <b>{v}</b></span>
                 ))}
                 {!Object.keys(d.inventory).length && <span className="dim">Empty-handed.</span>}
               </div>
-              <div className="dim" style={{ marginTop: 6, fontSize: 12 }}>Weapon: {d.equipped.weapon ?? 'none'} · Armour: {d.equipped.armor ?? 'none'}{Object.keys(d.currency).length ? ` · Currency: ${Object.entries(d.currency).map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}</div>
+              <div className="dim" style={{ marginTop: 6, fontSize: 12 }}>Weapon: {d.equipped.weapon ?? 'none'} · Body: {d.equipped.armor ?? 'none'} · Head: {d.equipped.head ?? 'none'}{Object.keys(d.currency).length ? ` · Currency: ${Object.entries(d.currency).map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}</div>
             </div>
             {(d.beliefs.length > 0 || d.selfImage) && (
               <div className="section">

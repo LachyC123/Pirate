@@ -12,7 +12,7 @@
 **Agents**
 - Up to 100 agents with unique names, appearance, background, 14 personality traits (random, moderate or identical), 10 skills that improve with practice.
 - Needs: health, satiety, hydration, energy, cold exposure, bleeding, illness (food poisoning, contagious outbreaks), exhaustion collapse. One life; bodies remain for three days and can be looted or buried.
-- Inventory with weight limit (40), equipment (weapon, armour), 39 item types, 21 crafting recipes with campfire/workshop stations, recorded currencies.
+- Inventory with weight limit (40), equipment slots (weapon, body armour, head armour), 98 item types and 75 recipes across four technology tiers (primitive, salvage, gunsmith, military) and six stations (anywhere, campfire, furnace, workshop, advanced workshop, engineering bench), recorded currencies. See [ITEMS.md](ITEMS.md).
 
 **Intelligence**
 - Language-model control of all strategy through a strict structured decision (action + up to four queued actions, goals, emotion, combat stance, relationship interpretations, notes to self, reconsideration triggers).
@@ -45,6 +45,13 @@
 - Sandbox interventions recorded in history and analytics. Optional synthesised sound.
 - Phone layout (full-screen map, pinch zoom, tap to select, bottom tabs and slide-up panels) and a one-click switch to let phones on the same Wi-Fi watch.
 
+**Items, weapons and the resource chain**
+- Rust-like progression: metal, sulfur and high-grade ore mined with tiered tools and smelted in a furnace; charcoal + sulfur → gunpowder → ammunition and explosives; bone, fat and leather from animals; salvaged components (pipes, springs, gears, gun frames, electronics).
+- Weapons from rocks and bone clubs through crossbows, pipe guns and molotovs to revolvers, hunting rifles and grenades, up to SMGs, assault rifles, pump shotguns, sniper rifles, rocket launchers and demolition charges, each with damage, range, rate of fire and ammunition. Shotgun spread, automatic-fire inaccuracy and armour-piercing are modelled.
+- Body and head armour that combine, with weight-based slowdown and warmth (winter coats); medkits and syringes; torches (light, deter wolves), binoculars (sight).
+- Devices: furnace, rain collector, hidden spike traps (invisible to outsiders) and auto-turrets that shoot anyone who is not the owner's side.
+- The traditional baseline also climbs the ladder (stone tools → furnace → metal → workshop → metal tools and armour), so it remains a meaningful comparison.
+
 **Play styles and world events**
 - Locks for houses, storehouses, chests and gates; breaking in by force (noisy, alerts owners), satchel charges (craftable or found), destroying structures to spill their contents. Raids are counted.
 - Building tiers: wood → stone → metal for houses, storage, walls, gates, watchtowers, workshops, shelters and fences (×2.5 and ×5 durability, tougher locks).
@@ -68,7 +75,7 @@
 - **Not implemented:** carrying injured people, imprisonment (exile is possible by expulsion; restraint is not), explicit territory negotiation mechanics beyond banners, agreements and diplomatic stances, multiple simultaneous group memberships (alliances between groups serve as federations), physical collisions between agents (only light separation).
 - **Roles are labels.** Assigned roles carry no mechanical permissions; how much they matter is up to the agents.
 - **Replay** shows agent positions, structure states (hourly) and events, but not animals, speech bubbles or resource depletion over time.
-- **Temperature** is modelled as night and storm exposure mitigated by fire and shelter; there are no seasons.
+- **Temperature** is modelled as night and storm exposure mitigated by fire, shelter and warm clothing, plus optional seasons.
 - **Memory retrieval** is lexical and relational (no embeddings), to avoid extra API costs.
 - **One experiment runs at a time** per server. The server has no authentication and binds to localhost by default; enabling phone viewing exposes it (without keys) to the local network.
 - **The Windows executable is unsigned**, so Windows SmartScreen warns on first launch and some antivirus tools may be cautious. It was built and inspected on Linux and the identical Linux build was run end to end, but it has not been launched on real Windows by the developer.

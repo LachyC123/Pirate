@@ -4,7 +4,8 @@
  * Every precondition is checked against authoritative world state; nothing the model says
  * is taken on trust.
  */
-import { ITEMS, RECIPES, STRUCTURES, NODES, GATHERABLE, MINUTES_PER_DAY, itemWeight, CARRY_CAPACITY, ANIMALS, TIERS, UPGRADABLE, LOCKABLE, upgradeCost, type Skill } from '../../shared/catalog';
+import { ITEMS, RECIPES, STRUCTURES, NODES, GATHERABLE, MINUTES_PER_DAY, itemWeight, CARRY_CAPACITY, ANIMALS, TIERS, UPGRADABLE, LOCKABLE, upgradeCost, findRecipe, type Skill, type Station } from '../../shared/catalog';
+import { STATION_TYPES, STATION_LABEL, stationSatisfied, bestGatherTool, hasToolFor, slowOf, autoEquip, bestArmor } from './gear';
 import { DIRECTIONS } from '../../shared/decision';
 import type { Simulation } from './simulation';
 import type { Action, Agent, Task, Structure, ResourceNode } from './types';
@@ -48,6 +49,7 @@ export function moveToward(sim: Simulation, a: Agent, tx: number, ty: number, ne
   const cur = sim.world.terrainAt(a.x, a.y);
   const costHere = sim.world.cost(Math.floor(a.x), Math.floor(a.y), canPass);
   let speed = WALK_SPEED * speedMul / (isFinite(costHere) ? costHere : 1);
+  speed *= slowOf(a);
   if (a.energy < 15) speed *= 0.6;
   if (a.health < 30) speed *= 0.75;
   if (itemWeight(a.inventory) > CARRY_CAPACITY) speed *= 0.5;
@@ -149,11 +151,11 @@ function shoreTile(sim: Simulation, x: number, y: number, fresh: boolean): [numb
   return null;
 }
 
-function findStation(sim: Simulation, a: Agent, station: 'campfire' | 'workshop'): Structure | null {
+function findStation(sim: Simulation, a: Agent, station: Station): Structure | null {
   let best: Structure | null = null, bd = Infinity;
   for (const id of Object.keys(a.knownStructures)) {
     const s = sim.world.structures.get(id);
-    if (!s || s.type !== station || !s.complete) continue;
+    if (!s || !s.complete || !stationSatisfied(s, station)) continue;
     if (station === 'campfire' && (s.litUntil ?? 0) <= sim.tick) continue;
     const d = sim.distToStructure(a.x, a.y, s);
     if (d < bd && d < 60) { bd = d; best = s; }
@@ -238,9 +240,11 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
     case 'continue': return t();
     case 'gather': {
       const res = (act.resource ?? act.item ?? '').toLowerCase();
-      const resource = res === 'berry' || res === 'food' ? 'berries' : res === 'ore' ? 'metal' : res === 'herb' ? 'herbs' : res;
+      const ALIAS: Record<string, string> = { berry: 'berries', food: 'berries', herb: 'herbs', ore: 'metal_ore', metal: 'metal_ore', iron: 'metal_ore', sulfur: 'sulfur_ore', sulphur: 'sulfur_ore', hq: 'hq_ore', high_grade_ore: 'hq_ore', hq_metal: 'hq_ore', high_grade: 'hq_ore', logs: 'wood', timber: 'wood', rocks: 'stone' };
+      const resource = ALIAS[res] ?? res;
       if (!(GATHERABLE as readonly string[]).includes(resource)) return { ok: false, error: `Cannot gather "${res}". Gatherable: ${GATHERABLE.join(', ')}. (Fish with "fish", hunt animals with "hunt", water with "drink"/"collect_water".)` };
-      if (resource === 'metal' && !a.inventory.pickaxe) return { ok: false, error: 'Mining ore requires a pickaxe in your inventory.' };
+      const needs = Object.values(NODES).find((n) => n.resource === resource)?.needsTool;
+      if (!hasToolFor(a, resource, needs)) return { ok: false, error: needs === 'metal_pickaxe' ? 'High-grade ore can only be mined with a metal pickaxe or a jackhammer.' : `Mining ${resource.replace('_', ' ')} needs a pickaxe (stone pickaxe: 2 wood + 3 stone, no station).` };
       const node = nearestKnownNode(sim, a, resource);
       if (!node) return { ok: false, error: `You don't know of any ${resource} source. Explore or ask others where to find it.` };
       const wantQty = Math.max(1, Math.min(60, act.quantity ?? 8));
@@ -250,6 +254,18 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
       if (sim.world.drinkableNear(a.x, a.y)) return t({ mode: 'source' });
       if (a.inventory.water && !act.landmark && act.x == null) return t({ mode: 'canteen' });
       const w = act.x != null || act.landmark ? resolvePlace(sim, a, act) : nearestKnownWater(sim, a);
+      if (act.x == null && !act.landmark) {
+        // a rain collector you know of that holds water, if it is closer than open water
+        let rc: Structure | null = null, rd = w && typeof w !== 'string' ? dist(a, w.x, w.y) : 60;
+        for (const [id, ks] of Object.entries(a.knownStructures)) {
+          if (ks.type !== 'rain_collector') continue;
+          const s = sim.world.structures.get(id);
+          if (!s || !s.complete || (s.inventory.water ?? 0) < 1) continue;
+          const dd = dist(a, s.x + 0.5, s.y + 0.5);
+          if (dd < rd) { rd = dd; rc = s; }
+        }
+        if (rc) return t({ mode: 'collector', structure: rc.id });
+      }
       if (!w || typeof w === 'string') return { ok: false, error: typeof w === 'string' ? w : 'You do not know of any fresh water source. The sea is salt water and undrinkable. Explore to find rivers or lakes, or ask others.' };
       const shore = shoreTile(sim, w.x, w.y, true);
       if (!shore) return { ok: false, error: 'There is no drinkable water reachable at that location.' };
@@ -297,26 +313,33 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
       return t({ shelter: s?.id ?? null, until: sim.tick + Math.min(720, act.minutes ?? 480) });
     }
     case 'craft': {
-      const item = act.item ?? '';
-      const r = RECIPES[item];
-      if (!r) return { ok: false, error: `No recipe for "${item}". Craftable: ${Object.keys(RECIPES).join(', ')}.` };
+      const req = (act.item ?? '').toLowerCase();
+      const found = findRecipe(req, a.inventory);
+      if (!found) return { ok: false, error: `No recipe for "${req}". Recipe ids are listed in your rules (e.g. spear, metal, gunpowder, crossbow).` };
+      const { id: recipe, recipe: r } = found;
+      const item = r.output;
       const n = Math.max(1, Math.min(20, act.quantity ?? 1));
-      for (const [k, q] of Object.entries(r.inputs)) if ((a.inventory[k] ?? 0) < q) return { ok: false, error: `Crafting ${ITEMS[item].name} needs ${Object.entries(r.inputs).map(([i, q2]) => `${q2} ${i}`).join(', ')}; you have ${a.inventory[k] ?? 0} ${k}.` };
+      for (const [k, q] of Object.entries(r.inputs)) if ((a.inventory[k] ?? 0) < q) return { ok: false, error: `Crafting ${ITEMS[item].name} needs ${Object.entries(r.inputs).map(([i, q2]) => `${q2} ${i}`).join(', ')}${r.station !== 'none' ? ` at a ${STATION_LABEL[r.station]}` : ''}; you have ${a.inventory[k] ?? 0} ${k}.` };
       let station: Structure | null = null;
       if (r.station !== 'none') {
-        station = sim.nearStructure(a, r.station, 3, true) ?? null;
-        if (station && r.station === 'campfire' && (station.litUntil ?? 0) <= sim.tick) station = null;
+        for (const type of STATION_TYPES[r.station]) {
+          const st = sim.nearStructure(a, type, 3, true) ?? null;
+          if (st && !(r.station === 'campfire' && (st.litUntil ?? 0) <= sim.tick)) { station = st; break; }
+        }
         if (!station) station = findStation(sim, a, r.station);
-        if (!station) return { ok: false, error: `Crafting ${ITEMS[item].name} requires a ${r.station === 'campfire' ? 'lit campfire' : 'workshop'} that you know of.` };
+        if (!station) return { ok: false, error: `Crafting ${ITEMS[item].name} requires a ${STATION_LABEL[r.station]} that you know of${r.station === 'furnace' ? ' (build one: 20 stone + 10 wood)' : r.station === 'advanced' ? ' (build an advanced_workshop)' : r.station === 'engineering' ? ' (build an engineering_bench)' : ''}.` };
       }
-      return t({ item, n, made: 0, progress: 0, station: station?.id ?? null });
+      return t({ item, recipe, n, made: 0, progress: 0, station: station?.id ?? null });
     }
     case 'treat': {
       const targetId = !act.target || act.target === 'self' ? a.id : act.target;
       const tgt = sim.agentById.get(targetId);
       if (!tgt || !tgt.alive) return { ok: false, error: 'Unknown or dead patient.' };
-      const item = act.item ?? (tgt.bleeding > 0 ? 'bandage' : tgt.illness > 0 ? 'medicine' : a.inventory.bandage ? 'bandage' : 'medicine');
-      if (item !== 'bandage' && item !== 'medicine' && item !== 'herbs') return { ok: false, error: 'Treat with bandage, medicine or herbs.' };
+      const has = (k: string) => (a.inventory[k] ?? 0) > 0;
+      const pick = (list: string[]) => list.find(has);
+      const item = act.item ?? (tgt.bleeding > 0 ? pick(['bandage', 'syringe', 'medkit']) : tgt.illness > 0 ? pick(['medicine', 'medkit', 'herbs']) : pick(['syringe', 'medkit', 'bandage', 'medicine'])) ?? 'bandage';
+      const md = ITEMS[item];
+      if (!md || (item !== 'herbs' && !md.heal && !md.stopsBleeding && !md.curesIllness)) return { ok: false, error: 'Treat with bandage, medicine, herbs, medkit or syringe.' };
       if (!a.inventory[item]) return { ok: false, error: `You have no ${item}.` };
       return t({ patient: targetId, item, progress: 0 });
     }
@@ -392,8 +415,12 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
         if (missing.length) return { ok: false, error: `Upgrading to ${TIERS[tier + 1].name} needs ${Object.entries(cost).map(([k, v]) => `${v} ${k}`).join(', ')}; you are short of ${missing.map(([k, v]) => `${v - (a.inventory[k] ?? 0)} ${k}`).join(', ')}.` };
       }
       if (act.type === 'force_open' && !s.locked) return { ok: false, error: 'It is not locked.' };
-      if (act.type === 'blast' && !a.inventory.satchel_charge) return { ok: false, error: 'You have no satchel charge (craft one at a workshop: 4 scrap, 2 cloth, 1 metal).' };
-      return t({ structure: s.id, progress: 0, cooldown: 0 });
+      let charge: string | null = null;
+      if (act.type === 'blast') {
+        charge = act.item && ['satchel_charge', 'demolition_charge'].includes(act.item) ? act.item : a.inventory.demolition_charge ? 'demolition_charge' : 'satchel_charge';
+        if (!a.inventory[charge]) return { ok: false, error: `You have no ${ITEMS[charge].name.toLowerCase()} (satchel charge: 4 gunpowder, 2 cloth, 2 metal at a workshop; demolition charge at an engineering bench).` };
+      }
+      return t({ structure: s.id, progress: 0, cooldown: 0, charge });
     }
     case 'build': {
       const type = (act.structure ?? '').toLowerCase();
@@ -450,6 +477,18 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
         if (!an || dist(a, an.x, an.y) > sim.visionRadius(a)) return { ok: false, error: 'No such target in sight.' };
       }
       return t({ until: sim.tick + 240, cooldown: 0, mode: act.mode ?? 'until_surrender' });
+    }
+    case 'throw': {
+      const item = act.item ?? (Object.keys(a.inventory).find((k) => ITEMS[k]?.throwable && a.inventory[k]) ?? '');
+      if (!ITEMS[item]?.throwable) return { ok: false, error: `"${item || 'nothing'}" cannot be thrown. Throwable: molotov, pipe_grenade.` };
+      if (!a.inventory[item]) return { ok: false, error: `You have no ${ITEMS[item].name.toLowerCase()}.` };
+      const tg = act.target ?? '';
+      if (tg.startsWith('agent_')) {
+        const p = knownAgentPos(sim, a, tg);
+        if (!p || !p.visible) return { ok: false, error: `You cannot see ${sim.nameFor(a, tg)}.` };
+      } else if (tg && !sim.world.animals.some((x) => x.id === tg) && !knownStructure(sim, a, tg)) return { ok: false, error: `Unknown target ${tg}.` };
+      else if (!tg && act.x == null) return { ok: false, error: 'throw needs a target (person, animal or structure id) or x,y.' };
+      return t({ item, until: sim.tick + 120 });
     }
     case 'surrender': {
       return t({}, true);
@@ -521,7 +560,7 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
   return { ok: false, error: `Unsupported action "${(act as any).type}".` };
 }
 
-function makeSite(sim: Simulation, a: Agent, type: string, x: number, y: number, forGroup: boolean, label?: string): Structure {
+export function makeSite(sim: Simulation, a: Agent, type: string, x: number, y: number, forGroup: boolean, label?: string): Structure {
   const def = STRUCTURES[type];
   return {
     id: sim.newId(type.slice(0, 5)), type, x, y, w: def.w, h: def.h, ownerId: a.id, groupId: forGroup ? a.groupId : null,
@@ -652,6 +691,19 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
     case 'continue': return 'done';
     case 'gather': return stepGather(sim, a, t);
     case 'drink': case 'collect_water': {
+      if (d.mode === 'collector') {
+        const s = sim.world.structures.get(d.structure);
+        if (!s) return fail(sim, a, t, 'The rain collector is gone.');
+        const r = approachStructure(sim, a, s, 1.6);
+        if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the rain collector.');
+        if (r === 'moving') return 'running';
+        a.anim = 'work';
+        if (!sim.removeItem(s.inventory, 'water', 1)) return a.hydration > 50 ? done(sim, a, 'The rain collector is empty now.') : fail(sim, a, t, 'The rain collector is empty.');
+        sim.consumed('water', 1);
+        a.hydration = Math.min(100, a.hydration + 30);
+        if (a.hydration >= 95 || !(s.inventory.water ?? 0)) return done(sim, a, `Drank from the rain collector (hydration ${Math.round(a.hydration)}).`);
+        return 'running';
+      }
       if (d.mode === 'canteen') {
         sim.removeItem(a.inventory, 'water', 1); a.hydration = Math.min(100, a.hydration + 35); sim.consumed('water', 1);
         return done(sim, a, `Drank from your canteen (hydration ${Math.round(a.hydration)}).`);
@@ -760,7 +812,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
       return 'running';
     }
     case 'craft': {
-      const r = RECIPES[d.item];
+      const r = RECIPES[d.recipe ?? d.item];
       if (d.station) {
         const s = sim.world.structures.get(d.station);
         if (!s) return fail(sim, a, t, 'The crafting station is gone.');
@@ -768,6 +820,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
         if (ar === 'blocked') return fail(sim, a, t, 'Cannot reach the crafting station.');
         if (ar === 'moving') return 'running';
         if (r.station === 'campfire' && (s.litUntil ?? 0) <= sim.tick) return fail(sim, a, t, 'The campfire has gone out. Add fuel (2 wood) first.');
+        if (s.type === 'furnace' && (s.litUntil ?? 0) < sim.tick + 5) { s.litUntil = sim.tick + 30; sim.dirty.structures = true; }
       }
       a.anim = 'work';
       d.progress += workSpeed(a, r.skill === 'cooking' ? 'cooking' : r.skill === 'medicine' ? 'medicine' : 'crafting');
@@ -780,8 +833,10 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
       sim.skillUp(a, r.skill === 'cooking' ? 'cooking' : r.skill === 'medicine' ? 'medicine' : 'crafting', 0.6);
       d.made++;
       if (d.made >= d.n) {
-        if (ITEMS[d.item].damage && !a.equipped.weapon) a.equipped.weapon = d.item;
-        if (ITEMS[d.item].armor && !a.equipped.armor) a.equipped.armor = d.item;
+        const od = ITEMS[d.item];
+        if (od.damage && !od.throwable && !a.equipped.weapon && (!od.ammo || a.inventory[od.ammo])) a.equipped.weapon = d.item;
+        if (od.armor) { const slot = od.slot ?? 'body'; if (slot === 'head' ? !a.equipped.head : !a.equipped.armor) { if (slot === 'head') a.equipped.head = d.item; else a.equipped.armor = d.item; } }
+        if (od.tier && od.tier >= 2 && od.category !== 'material') sim.emit({ type: 'crafted', text: `${a.name} crafted a ${od.name.toLowerCase()}.`, importance: od.tier >= 3 ? 4 : 3, actors: [a.id], x: a.x, y: a.y, radius: 6, wtext: `{0} finished making a ${od.name.toLowerCase()}.`, data: { item: d.item, tier: od.tier } });
         return done(sim, a, `Crafted ${d.made * r.qty} ${ITEMS[d.item].name.toLowerCase()}.`);
       }
       return 'running';
@@ -840,8 +895,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
         sim.remember(a, 'episodic', `I searched a ${c.kind} at (${c.x},${c.y}) and found: ${got.join(', ')}.`, 5, 'self');
         sim.emit({ type: 'scavenge', text: `${a.name} scavenged ${got.join(', ')} from a ${c.kind}.`, importance: 2, actors: [a.id], x: c.x, y: c.y, radius: 5, wtext: `{0} searched a ${c.kind}.` });
       }
-      if (!a.equipped.weapon) for (const wpn of ['pistol', 'sword', 'spear', 'axe', 'knife']) if (a.inventory[wpn]) { if (wpn !== 'pistol' || a.inventory.bullets) { a.equipped.weapon = wpn; break; } }
-      if (!a.equipped.armor) for (const arm of ['riot_vest', 'leather_armor']) if (a.inventory[arm]) { a.equipped.armor = arm; break; }
+      autoEquip(a);
       return done(sim, a, got.length ? `Searched the ${c.kind}: found ${got.join(', ')}${left ? ' (left some behind: too heavy)' : ''}.` : `The ${c.kind} was empty.`);
     }
     case 'pick_up': case 'loot': {
@@ -891,7 +945,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
     }
     case 'equip': {
       const def = ITEMS[act.item!];
-      if (def.armor) a.equipped.armor = act.item!; else a.equipped.weapon = act.item!;
+      if (def.armor) { if ((def.slot ?? 'body') === 'head') a.equipped.head = act.item!; else a.equipped.armor = act.item!; } else a.equipped.weapon = act.item!;
       return done(sim, a, `Equipped ${def.name.toLowerCase()}.`);
     }
     case 'store': case 'take': return stepStorage(sim, a, t);
@@ -911,6 +965,7 @@ export function stepTask(sim: Simulation, a: Agent, t: Task): Step {
     case 'plant': case 'harvest': case 'add_fuel': case 'contribute': case 'repair': case 'attack_structure': case 'build':
       return stepConstruction(sim, a, t);
     case 'attack': return stepAttack(sim, a, t);
+    case 'throw': return stepThrow(sim, a, t);
     case 'surrender': {
       const to = act.target ?? a.lastAttackedBy ?? null;
       a.surrenderedTo = to ?? 'all'; a.surrenderTick = sim.tick;
@@ -1025,23 +1080,28 @@ function stepGather(sim: Simulation, a: Agent, t: Task): Step {
   }
   faceTowards(a, node.x + 0.5, node.y + 0.5);
   a.anim = 'work';
-  const skill: Skill = d.resource === 'wood' || d.resource === 'stone' || d.resource === 'metal' || d.resource === 'scrap' ? 'building' : 'foraging';
-  const toolMul = (d.resource === 'wood' && a.inventory.axe) || ((d.resource === 'stone' || d.resource === 'metal') && a.inventory.pickaxe) ? 2 : 1;
+  const skill: Skill = ['wood', 'stone', 'metal_ore', 'sulfur_ore', 'hq_ore', 'scrap'].includes(d.resource) ? 'building' : 'foraging';
+  if (!hasToolFor(a, d.resource, def.needsTool)) return d.got ? done(sim, a, `Gathered ${d.got} ${d.resource}; you no longer have the right tool.`) : fail(sim, a, t, 'You no longer have a suitable tool.');
+  const toolMul = bestGatherTool(a, d.resource).mul;
   d.progress += workSpeed(a, skill) * toolMul;
   if (d.progress < def.minutesPerUnit) return 'running';
-  d.progress = 0;
   const item = def.yields;
-  if (sim.fits(a, item) < 1) return d.got ? done(sim, a, `Gathered ${d.got} ${d.resource}; you cannot carry more.`) : fail(sim, a, t, 'Your pack is full.');
-  sim.world.setNodeAmount(node, node.amount - 1);
+  // powerful tools can yield more than one unit per minute
+  const units = Math.min(Math.floor(d.progress / def.minutesPerUnit), d.want - d.got, Math.floor(node.amount));
+  d.progress -= units * def.minutesPerUnit;
+  const n = Math.min(units, sim.fits(a, item));
+  if (n < 1) return d.got ? done(sim, a, `Gathered ${d.got} ${d.resource}; you cannot carry more.`) : fail(sim, a, t, 'Your pack is full.');
+  sim.world.setNodeAmount(node, node.amount - n);
   sim.dirty.nodes.add(node.id);
-  sim.addItem(a.inventory, item, 1);
-  sim.produced(item, 1);
-  if (item === 'berries' && sim.rng.chance(0.08)) sim.addItem(a.inventory, 'seeds', 1);
-  a.stats.gathered[item] = (a.stats.gathered[item] ?? 0) + 1;
-  sim.skillUp(a, skill, 0.15);
+  sim.addItem(a.inventory, item, n);
+  sim.produced(item, n);
+  if (item === 'berries' && sim.rng.chance(0.08 * n)) sim.addItem(a.inventory, 'seeds', 1);
+  a.stats.gathered[item] = (a.stats.gathered[item] ?? 0) + n;
+  sim.skillUp(a, skill, 0.15 * n);
   a.knownNodes[node.id] = { k: node.kind, x: node.x, y: node.y, seen: sim.tick, a: node.amount };
-  d.got++;
+  d.got += n;
   if (d.got >= d.want) return done(sim, a, `Gathered ${d.got} ${d.resource}.`);
+  if (n < units) return done(sim, a, `Gathered ${d.got} ${d.resource}; you cannot carry more.`);
   return 'running';
 }
 
@@ -1118,7 +1178,8 @@ function stepConstruction(sim: Simulation, a: Agent, t: Task): Step {
   const s = sim.world.structures.get(sid);
   if (!s) return fail(sim, a, t, 'The structure no longer exists.');
   const def = STRUCTURES[s.type];
-  const r = approachStructure(sim, a, s, 1.7);
+  const rocket = t.type === 'attack_structure' && a.equipped.weapon === 'rocket_launcher' && !!a.inventory.rockets && !!a.inventory.rocket_launcher;
+  const r = approachStructure(sim, a, s, rocket ? 6 : 1.7);
   if (r === 'blocked') return fail(sim, a, t, 'Cannot reach the site.');
   if (r === 'moving') { if (sim.tick - t.startedTick > 600) return fail(sim, a, t, 'Took too long to reach the site.'); return 'running'; }
   faceTowards(a, s.x + s.w / 2, s.y + s.h / 2);
@@ -1176,7 +1237,17 @@ function stepConstruction(sim: Simulation, a: Agent, t: Task): Step {
     case 'attack_structure': {
       d.cooldown = (d.cooldown ?? 0) - 1;
       if (d.cooldown > 0) return 'running';
-      d.cooldown = 2;
+      d.cooldown = rocket ? 6 : 2;
+      if (rocket) {
+        if (sim.explosions.some((e) => e.target === s.id && e.by === a.id)) return 'running';
+        sim.removeItem(a.inventory, 'rockets', 1); sim.consumed('rockets', 1);
+        a.anim = 'attack';
+        sim.listeners.fx?.('rocket', a.x, a.y, s.x + s.w / 2, s.y + s.h / 2);
+        sim.explosions.push({ x: s.x + s.w / 2, y: s.y + s.h / 2, at: sim.tick + 1, target: s.id, by: a.id, item: 'rocket_launcher' });
+        if (!d.announced) { d.announced = true; sim.emit({ type: 'sabotage', text: `${a.name} fired a rocket at a ${def.name.toLowerCase()}.`, importance: 6, actors: [a.id], x: s.x, y: s.y, radius: 20, wtext: '{0} fired a rocket!', witnessTrigger: 'immediate_threat' }); }
+        if (!a.inventory.rockets) return done(sim, a, 'Out of rockets.');
+        return 'running';
+      }
       if (!d.announced) {
         d.announced = true;
         const owner = s.groupId ? sim.groups.get(s.groupId)?.name : s.ownerId ? sim.agentById.get(s.ownerId)?.name : 'nobody';
@@ -1272,7 +1343,7 @@ function stepAttack(sim: Simulation, a: Agent, t: Task): Step {
     d.cooldown = (d.cooldown ?? 0) - 1;
     a.anim = 'attack';
     if (d.cooldown > 0) return 'running';
-    d.cooldown = wpn.ranged ? 3 : 2;
+    d.cooldown = (wpn.id && ITEMS[wpn.id].cooldown && wpn.damage > 5) ? ITEMS[wpn.id].cooldown! : wpn.ranged ? 3 : 2;
     if (!d.announced) {
       d.announced = true;
       sim.remember(a, 'episodic', `I attacked ${sim.nameFor(a, tgt.id)}.`, 7, 'self', [tgt.id]);
@@ -1288,13 +1359,48 @@ function stepAttack(sim: Simulation, a: Agent, t: Task): Step {
   if (dist(a, an.x, an.y) > wpn.range) { moveToward(sim, a, an.x, an.y, wpn.range * 0.85, 1.1); return 'running'; }
   d.cooldown = (d.cooldown ?? 0) - 1;
   if (d.cooldown > 0) return 'running';
-  d.cooldown = 2;
+  d.cooldown = (wpn.id && ITEMS[wpn.id].cooldown && wpn.damage > 5) ? ITEMS[wpn.id].cooldown! : 2;
   if (attackAnimal(sim, a, an)) {
     an.hp = 0;
     for (const [item, q] of Object.entries(ANIMALS[an.kind].drops)) { const n = Math.min(q, sim.fits(a, item)); if (n > 0) { sim.addItem(a.inventory, item, n); sim.produced(item, n); } }
     return done(sim, a, `You killed the ${an.kind}.`);
   }
   return 'running';
+}
+
+function stepThrow(sim: Simulation, a: Agent, t: Task): Step {
+  const d = t.data, act = t.action;
+  if (sim.tick > d.until) return fail(sim, a, t, 'You could not get a clear throw.');
+  let tx: number, ty: number, label = 'the spot';
+  const tg = act.target ?? '';
+  if (tg.startsWith('agent_')) {
+    const o = sim.agentById.get(tg);
+    if (!o || !o.alive) return done(sim, a, 'Your target is gone.');
+    if (dist(a, o.x, o.y) > sim.visionRadius(a) + 2) return fail(sim, a, t, `${sim.nameFor(a, o.id)} is out of sight.`);
+    tx = o.x; ty = o.y; label = sim.nameFor(a, o.id);
+  } else if (tg.startsWith('animal')) {
+    const an = sim.world.animals.find((x) => x.id === tg && x.hp > 0);
+    if (!an) return done(sim, a, 'The animal is gone.');
+    tx = an.x; ty = an.y; label = `the ${an.kind}`;
+  } else if (tg) {
+    const s = sim.world.structures.get(tg);
+    if (!s) return done(sim, a, 'The structure is gone.');
+    tx = s.x + s.w / 2; ty = s.y + s.h / 2; label = `the ${STRUCTURES[s.type].name.toLowerCase()}`;
+  } else { tx = act.x! + 0.5; ty = act.y! + 0.5; }
+  const dd = dist(a, tx, ty);
+  if (dd > 6.5) { const r = moveToward(sim, a, tx, ty, 6, 1.1); if (r === 'blocked') return fail(sim, a, t, 'Cannot get within throwing range.'); return 'running'; }
+  if (dd < 2.5 && tg.startsWith('agent_')) { /* too close: still throws, at their feet */ }
+  if (!sim.removeItem(a.inventory, d.item, 1)) return fail(sim, a, t, `You no longer have a ${ITEMS[d.item].name.toLowerCase()}.`);
+  sim.consumed(d.item, 1);
+  faceTowards(a, tx, ty);
+  a.anim = 'attack';
+  // inaccuracy grows with distance
+  const miss = Math.max(0, dd - 2) * 0.12 * (1 - a.skills.combat / 150);
+  const ex = tx + (sim.rng.next() - 0.5) * 2 * miss, ey = ty + (sim.rng.next() - 0.5) * 2 * miss;
+  sim.listeners.fx?.('throw', a.x, a.y, ex, ey);
+  sim.explosions.push({ x: ex, y: ey, at: sim.tick + 1, target: tg && !tg.startsWith('agent_') && !tg.startsWith('animal') ? tg : null, by: a.id, item: d.item });
+  sim.remember(a, 'episodic', `I threw a ${ITEMS[d.item].name.toLowerCase()} at ${label}.`, 6, 'self');
+  return done(sim, a, `Threw a ${ITEMS[d.item].name.toLowerCase()} at ${label}.`);
 }
 
 function stepSocialExchange(sim: Simulation, a: Agent, tgt: Agent, t: Task): Step {
@@ -1474,7 +1580,7 @@ function stepRaidAndFortify(sim: Simulation, a: Agent, t: Task): Step {
       if (d.cooldown > 0) return 'running';
       d.cooldown = 2;
       const wpn = weaponOf(sim, a);
-      const tool = a.inventory.axe || a.inventory.hammer || a.inventory.pickaxe ? 2 : 1;
+      const tool = a.inventory.jackhammer || a.inventory.chainsaw ? 4 : a.inventory.war_hammer ? 3 : a.inventory.axe || a.inventory.metal_axe || a.inventory.hammer || a.inventory.pickaxe || a.inventory.metal_pickaxe ? 2 : 1;
       s.lockHp = (s.lockHp ?? 60) - (wpn.ranged ? 3 : wpn.damage) * tool * (0.8 + sim.rng.next() * 0.4);
       if (sim.tick - t.startedTick > 400) return done(sim, a, `Gave up: the lock still holds (${Math.max(0, Math.round(s.lockHp))}/${s.lockMaxHp}).`);
       if (s.lockHp > 0) return 'running';
@@ -1488,12 +1594,14 @@ function stepRaidAndFortify(sim: Simulation, a: Agent, t: Task): Step {
     case 'blast': {
       a.anim = 'work';
       if (++d.progress < 3) return 'running';
-      if (!sim.removeItem(a.inventory, 'satchel_charge', 1)) return fail(sim, a, t, 'You no longer have a satchel charge.');
-      sim.consumed('satchel_charge', 1);
-      sim.explosions.push({ x: s.x + s.w / 2, y: s.y + s.h / 2, at: sim.tick + 8, target: s.id, by: a.id });
-      sim.emit({ type: 'charge_planted', text: `${a.name} planted a satchel charge on ${ownerName}'s ${name}.`, importance: 5, actors: [a.id], x: s.x, y: s.y, radius: 6, wtext: `{0} planted an explosive on a ${name}!`, witnessTrigger: 'immediate_threat', data: { structure: s.id } });
+      const charge: string = d.charge ?? 'satchel_charge';
+      const cname = ITEMS[charge].name.toLowerCase();
+      if (!sim.removeItem(a.inventory, charge, 1)) return fail(sim, a, t, `You no longer have a ${cname}.`);
+      sim.consumed(charge, 1);
+      sim.explosions.push({ x: s.x + s.w / 2, y: s.y + s.h / 2, at: sim.tick + 8, target: s.id, by: a.id, item: charge });
+      sim.emit({ type: 'charge_planted', text: `${a.name} planted a ${cname} on ${ownerName}'s ${name}.`, importance: 5, actors: [a.id], x: s.x, y: s.y, radius: 6, wtext: `{0} planted an explosive on a ${name}!`, witnessTrigger: 'immediate_threat', data: { structure: s.id } });
       sim.trigger(a, 'immediate_threat');
-      return done(sim, a, `Charge planted on ${name} ${s.id}. It explodes in about 8 minutes, hurting anyone within 3 tiles. Get clear!`);
+      return done(sim, a, `${ITEMS[charge].name} planted on ${name} ${s.id}. It explodes in about 8 minutes, hurting anyone within ${ITEMS[charge].explosive?.radius ?? 3} tiles. Get clear!`);
     }
   }
   return 'failed';

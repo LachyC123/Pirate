@@ -188,7 +188,7 @@ export interface Agent {
   surrenderTick: number;
 
   inventory: Inventory;
-  equipped: { weapon: string | null; armor: string | null };
+  equipped: { weapon: string | null; armor: string | null; head?: string | null };
   currency: Record<string, number>;
 
   // cognition

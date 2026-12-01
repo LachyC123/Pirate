@@ -16,6 +16,7 @@ const FEED: Record<string, [string, string]> = {
   death: ['☠', 'death'], attack: ['⚔', 'fight'], raid: ['🗝', 'raid'], break_in: ['🔨', 'raid'], structure_destroyed: ['💥', 'raid'], explosion: ['💥', 'raid'],
   charge_planted: ['🧨', 'raid'], theft: ['🖐', 'crime'], theft_attempt: ['🖐', 'crime'], betrayal: ['⚡', 'crime'], supply_drop: ['📦', 'world'], season: ['❄', 'world'],
   group_founded: ['⚑', 'politics'], leadership: ['👑', 'politics'], diplomacy: ['⚖', 'politics'], settlement_founded: ['⌂', 'world'], surrender: ['🏳', 'fight'],
+  fire_bomb: ['🔥', 'raid'], turret: ['🎯', 'fight'], trap: ['🪤', 'fight'], crafted: ['🛠', 'world'], sabotage: ['💥', 'raid'],
 };
 
 /** Game-style notices for the most dramatic events, fading after a few seconds. */
@@ -25,7 +26,7 @@ export function KillFeed() {
   const last = useRef(events.at(-1)?.id ?? 0);
   const mobile = useIsMobile();
   useEffect(() => {
-    const fresh = events.filter((e) => e.id > last.current && FEED[e.type] && (e.type !== 'attack' || e.importance >= 6));
+    const fresh = events.filter((e) => e.id > last.current && FEED[e.type] && (e.type !== 'attack' || e.importance >= 6) && (e.type !== 'crafted' || e.importance >= 4));
     if (events.length) last.current = Math.max(last.current, events.at(-1)!.id);
     if (fresh.length) setItems((it) => [...it, ...fresh.map((e) => ({ ...e, at: performance.now() }))].slice(-6));
   }, [events]);
@@ -43,7 +44,7 @@ export function KillFeed() {
 }
 
 const WEIGHT: Record<string, number> = {
-  death: 10, explosion: 9, raid: 9, break_in: 8, charge_planted: 8, betrayal: 8, attack: 7, structure_destroyed: 7, surrender: 6, supply_drop: 6, leadership: 7,
+  death: 10, explosion: 9, raid: 9, break_in: 8, charge_planted: 8, fire_bomb: 8, turret: 7, trap: 7, crafted: 3, sabotage: 7, betrayal: 8, attack: 7, structure_destroyed: 7, surrender: 6, supply_drop: 6, leadership: 7,
   group_founded: 6, diplomacy: 6, theft: 5, theft_attempt: 5, agreement: 4, trade: 3, medical: 4, settlement_founded: 5, construction_complete: 2, gift: 2,
 };
 export const directorHold = { until: 0 };

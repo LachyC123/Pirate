@@ -4,6 +4,7 @@ import type { AgentFrame, AgentSummary, AnimalFrame, ContainerView, CorpseView, 
 import { FLAG_BLEEDING, FLAG_BUILDING, FLAG_FALLBACK, FLAG_FIGHTING, FLAG_ILL, FLAG_LEADER, FLAG_PENDING, FLAG_SURRENDERED, FLAG_TALKING } from '../shared/protocol';
 import type { Simulation } from './sim/simulation';
 import type { Agent } from './sim/types';
+import { bestGatherTool, carriesLight } from './sim/gear';
 import type { ExperimentDB } from './persist/db';
 
 export function worldStatic(sim: Simulation): WorldStatic {
@@ -30,7 +31,7 @@ export function structureViews(sim: Simulation): StructureView[] {
   return [...sim.world.structures.values()].map((s) => ({
     id: s.id, type: s.type, x: s.x, y: s.y, w: s.w, h: s.h, complete: s.complete, progress: Math.min(1, s.labor / STRUCTURES[s.type].labor),
     hp: Math.round(s.hp), maxHp: s.maxHp, owner: s.ownerId, group: s.groupId, label: s.label,
-    lit: s.type === 'campfire' ? (s.litUntil ?? 0) > sim.tick : undefined,
+    lit: s.type === 'campfire' || s.type === 'furnace' ? (s.litUntil ?? 0) > sim.tick : undefined,
     tier: s.tier || undefined, locked: s.locked || undefined,
     crop: s.type === 'farm_plot' ? (s.cropReadyTick ? Math.min(1, (sim.tick - (s.plantedTick ?? sim.tick)) / Math.max(1, s.cropReadyTick - (s.plantedTick ?? 0))) : -1) : undefined,
   }));
@@ -45,6 +46,7 @@ export function settlementViews(sim: Simulation): SettlementView[] {
 }
 
 export function agentFrames(sim: Simulation): AgentFrame[] {
+  const night = darkness(sim.tick) > 0.5;
   return sim.agents.filter((a) => a.alive).map((a) => {
     let s = 0;
     if (a.pending) s |= FLAG_PENDING;
@@ -57,8 +59,16 @@ export function agentFrames(sim: Simulation): AgentFrame[] {
     if (a.fallbackActive) s |= FLAG_FALLBACK;
     if (a.surrenderedTo) s |= FLAG_SURRENDERED;
     const f: AgentFrame = { id: a.id, x: Math.round(a.x * 100) / 100, y: Math.round(a.y * 100) / 100, f: a.facing, a: a.sleeping ? 'sleep' : a.anim, h: Math.round(a.health), s };
-    const held = a.equipped.weapon ?? (a.task?.type === 'gather' && a.task.action.resource === 'wood' && a.inventory.axe ? 'axe' : a.task?.type === 'gather' && (a.task.action.resource === 'stone' || a.task.action.resource === 'metal') && a.inventory.pickaxe ? 'pickaxe' : a.task?.type === 'fish' && a.inventory.fishing_rod ? 'fishing_rod' : a.anim === 'build' && a.inventory.hammer ? 'hammer' : undefined);
+    const tk = a.task;
+    const taskTool = tk?.type === 'gather' ? bestGatherTool(a, tk.data.resource).tool ?? undefined
+      : tk?.type === 'throw' ? tk.data.item
+      : tk?.type === 'fish' && a.inventory.fishing_rod ? 'fishing_rod'
+      : a.anim === 'build' && a.inventory.hammer ? 'hammer' : undefined;
+    const fighting = !!a.combatTarget || tk?.type === 'attack' || tk?.type === 'attack_structure';
+    const held = taskTool ?? (!fighting && night && carriesLight(a) ? 'torch' : a.equipped.weapon ?? undefined);
     if (held) f.w = held;
+    if (a.equipped.armor && a.inventory[a.equipped.armor]) f.ar = a.equipped.armor;
+    if (a.equipped.head && a.inventory[a.equipped.head]) f.hd = a.equipped.head;
     if (a.groupId) f.g = a.groupId;
     if (a.path && a.pathGoal) { f.tx = a.pathGoal[0]; f.ty = a.pathGoal[1]; }
     return f;

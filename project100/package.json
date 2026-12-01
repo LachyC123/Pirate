@@ -1,7 +1,7 @@
 {
   "name": "project-100",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Project 100: an autonomous AI civilization experiment. 100 language-model agents, one shared world.",
   "type": "module",
   "engines": {

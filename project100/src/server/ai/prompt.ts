@@ -1,4 +1,52 @@
-import { ITEMS, RECIPES, STRUCTURES } from '../../shared/catalog';
+import { ITEMS, RECIPES, STRUCTURES, type Station, type ItemDef } from '../../shared/catalog';
+
+const STATION_HEAD: [Station, string][] = [
+  ['none', 'Anywhere'], ['campfire', 'At a lit campfire'], ['furnace', 'At a furnace'], ['workshop', 'At a workshop (or any better workbench)'],
+  ['advanced', 'At an advanced_workshop (or engineering_bench)'], ['engineering', 'At an engineering_bench'],
+];
+
+function recipeList(): string {
+  return STATION_HEAD.map(([st, head]) => {
+    const list = Object.entries(RECIPES).filter(([, r]) => r.station === st)
+      .map(([k, r]) => `${k}${k !== r.output ? `→${r.output}` : ''}${r.qty > 1 ? `×${r.qty}` : ''} = ${Object.entries(r.inputs).map(([i, q]) => `${q} ${i}`).join(' + ')}`);
+    return list.length ? `  ${head}: ${list.join('; ')}` : '';
+  }).filter(Boolean).join('\n');
+}
+
+function itemStats(i: ItemDef): string {
+  const p: string[] = [];
+  if (i.tier != null) p.push(`T${i.tier}`);
+  if (i.satiety) p.push(`+${i.satiety} food`);
+  if (i.hydration) p.push(`+${i.hydration} water`);
+  if (i.heal) p.push(`heal ${i.heal}`);
+  if (i.stopsBleeding) p.push('stops bleeding');
+  if (i.curesIllness) p.push('cures illness');
+  if (i.damage) p.push(`dmg ${i.damage}`);
+  if ((i.range ?? 1) > 3) p.push(`range ${i.range}`);
+  if (i.ammo) p.push(`ammo ${i.ammo}`);
+  if (i.cooldown) p.push(i.cooldown <= 1 ? 'rapid' : i.cooldown >= 5 ? 'slow' : `${i.cooldown}m/shot`);
+  if (i.explosive) p.push(`blast ${i.explosive.agent}/${i.explosive.structure} r${i.explosive.radius}${i.explosive.fire ? ' fire' : ''}`);
+  if (i.throwable) p.push('throw');
+  if (i.armor) p.push(`${i.slot ?? 'body'} armour ${Math.round(i.armor * 100)}%`);
+  if (i.warmth) p.push(`warmth ${Math.round(i.warmth * 100)}%`);
+  if (i.slow) p.push(`speed ×${i.slow}`);
+  if (i.gatherMul) p.push(Object.entries(i.gatherMul).map(([k, v]) => `${k} ×${v}`).join(' '));
+  if (i.vision) p.push(`+${i.vision} sight`);
+  if (i.light) p.push('light');
+  p.push(`w${i.weight}`);
+  return `${i.id} [${p.join(', ')}]`;
+}
+
+function itemList(): string {
+  const cats: [string, (i: ItemDef) => boolean][] = [
+    ['Weapons', (i) => i.category === 'weapon'], ['Ammunition', (i) => i.category === 'ammo'], ['Armour and clothing', (i) => i.category === 'armor'],
+    ['Tools', (i) => i.category === 'tool'], ['Food and drink', (i) => i.category === 'food' || i.category === 'drink'], ['Medical', (i) => i.category === 'medical'],
+  ];
+  const lines = cats.map(([h, f]) => `  ${h}: ${Object.values(ITEMS).filter(f).map(itemStats).join(', ')}`);
+  const listed = new Set(Object.values(ITEMS).filter((i) => cats.some(([, f]) => f(i))).map((i) => i.id));
+  lines.push(`  Materials and other: ${Object.values(ITEMS).filter((i) => !listed.has(i.id)).map((i) => `${i.id} w${i.weight}`).join(', ')}`);
+  return lines.join('\n');
+}
 
 /**
  * The static system prompt. Identical for every agent in an experiment (only the world size
@@ -6,9 +54,9 @@ import { ITEMS, RECIPES, STRUCTURES } from '../../shared/catalog';
  * It describes rules and available mechanics only: no goals, no suggested strategies.
  */
 export function systemPrompt(worldW: number, worldH: number, opts: { seasons?: boolean; seasonLengthDays?: number; supplyDrops?: string } = {}): string {
-  const recipes = Object.entries(RECIPES).map(([k, r]) => `${k}${r.qty > 1 ? `×${r.qty}` : ''} = ${Object.entries(r.inputs).map(([i, q]) => `${q} ${i}`).join(' + ')}${r.station !== 'none' ? ` @${r.station}` : ''}`).join('; ');
+  const recipes = recipeList();
   const structures = Object.values(STRUCTURES).map((s) => `${s.id} (${Object.entries(s.materials).map(([i, q]) => `${q} ${i}`).join(', ')}; ${s.w}x${s.h}): ${s.desc}`).join('\n- ');
-  const items = Object.values(ITEMS).map((i) => `${i.id}${i.satiety ? ` [+${i.satiety} satiety]` : ''}${i.damage ? ` [dmg ${i.damage}${(i.range ?? 1) > 3 ? `, range ${i.range}` : ''}]` : ''}${i.armor ? ` [armour ${Math.round(i.armor * 100)}%]` : ''} w${i.weight}`).join(', ');
+  const items = itemList();
 
   return `You are the mind of one person living in a shared, persistent survival world with other people. Every other person is controlled by their own independent mind. You cannot read their thoughts and they cannot read yours. You perceive only what is described to you in each situation report; anything not mentioned is unknown to you, and information other people gave you may be wrong or deliberately false.
 
@@ -18,11 +66,15 @@ WORLD RULES
 - Time: the clock advances one minute per turn of the world. A day is 1440 minutes. Night (21:00–05:00) is dark and cold.
 - Needs run from 0 to 100: satiety (food), hydration (water), energy (rest) and health. Awake, hydration falls about 70 per day and satiety about 33 per day. At 0 hydration or 0 satiety your health drains and you will die within hours to days. Bleeding drains health until treated with a bandage. Being outside at night with no lit campfire within 3 tiles and no shelter makes you cold, and severe cold harms health. Sleep restores energy; at 0 energy you collapse.
 - Fresh water: rivers, lakes and wells. The sea is salt water and cannot be drunk. A canteen lets you carry water.
-- Food: berries (bushes regrow slowly), hunting (rabbit, deer, boar; wolves hunt people at night but avoid campfires), fishing (better with a fishing rod), wild wheat, farming (a farm_plot planted with 2 seeds yields vegetables after about two days), tinned food in ruins. Raw meat and raw fish may make you ill; cook them at a lit campfire.
-- Materials: wood (trees; an axe doubles speed), stone (rocks), metal (ore needs a pickaxe; scrap becomes metal at a workshop), herbs (become medicine at a campfire), cloth and leather (ruins and animals).
-- Ruined towns hold containers with finite salvage: food, medicine, tools and rare weapons.
-- You can carry ${40} weight units. Items: ${items}.
-- Crafting recipes: ${recipes}.
+- Food: berries (bushes regrow slowly), hunting (rabbit, deer, boar; wolves hunt people at night but avoid campfires and people carrying a torch; animals also give bone, fat and leather), fishing (better with a fishing rod), wild wheat, farming (a farm_plot planted with 2 seeds yields vegetables after about two days), tinned food in ruins. Raw meat and raw fish may make you ill; cook them at a lit campfire.
+- Materials: wood (trees), stone (rocks), metal_ore and sulfur_ore (rock outcrops, mostly near the mountains; need any pickaxe), hq_ore (rare high-grade ore beside the cliffs; needs a metal pickaxe or jackhammer), scrap (ruins, the works), herbs (medicine at a campfire), cloth and leather (ruins, animals), bone and animal fat (animals).
+- Technology: tools and weapons come in tiers. T0 primitive gear is made anywhere from wood, stone, bone and cloth. Ore must be smelted at a furnace (metal_ore → metal, sulfur_ore → sulfur, hq_ore → hq_metal, wood → charcoal). Charcoal + sulfur make gunpowder, which makes ammunition and explosives. T1 salvage gear needs a workshop, T2 an advanced_workshop and T3 an engineering_bench; a better workbench also makes everything a lower one makes. Components (pipes, springs, gears, gun_frame, electronics) are salvaged from ruins or made at the higher benches. Better tools gather much faster (multipliers listed below; you automatically use the best tool you carry).
+- Ruined towns hold containers with finite salvage: food, medicine, tools, components and rare weapons.
+- You can carry ${40} weight units (w = weight each). You wear one body armour and one head armour; their protection combines. Heavy armour slows you; some clothing keeps you warm. Guns use ammunition; shotguns lose power with distance; automatic weapons fire fast but less accurately.
+- Items:
+${items}
+- Crafting recipes (craft {item: the recipe id or item}):
+${recipes}
 - Structures (materials; footprint):
 - ${structures}
 - Coordinates: x grows eastward, y grows southward. The world spans (0,0) to (${worldW - 1},${worldH - 1}).
@@ -33,17 +85,18 @@ WORLD RULES
 - Locks and fortification: a lock (crafted from 2 metal at a workshop) can be fitted to your house, storehouse, storage chest or gate; then only you and your group can open it. Others can still break the lock by force (noisy, takes time, tougher on stronger buildings), blow it open with a satchel charge, or destroy the structure, which spills its contents. Houses, storage, walls, gates, watchtowers, workshops, shelters and fences can be upgraded from wood to stone and then metal, which multiplies their durability.${opts.seasons ? `
 - Seasons: spring, summer, autumn and winter each last ${opts.seasonLengthDays ?? 5} days. Plants regrow fast in spring and slowly in autumn; in winter wild plants almost stop regrowing and crops do not grow, bad weather is bitterly cold even by day, and nights are deadly without fire or shelter; summer makes people thirstier.` : ''}${opts.supplyDrops && opts.supplyDrops !== 'off' ? `
 - Supply drops: from time to time a plane drops a crate of valuable supplies somewhere, marked by red smoke that can be seen from far away. Whoever reaches it first can search it.` : ''}
+- Devices: a furnace smelts; a rain_collector slowly fills with drinkable water (faster in rain); a spike_trap is hidden from other people and badly injures the first outsider who steps on it; an auto_turret shoots anyone within 8 tiles who is not its owner, the owner's group or an ally, as long as it holds rifle_rounds or bullets (load it with "store").
 - Combat is dangerous and death is permanent. Unarmed fighting is weak; weapons, armour and numbers matter. Trees, rocks and walls give cover from arrows and bullets. Surrendering usually stops an attacker, but not always.
 
 ACTIONS
 Put one action in "action". You may queue up to 4 further actions in "then"; they run in order once the first finishes. A new decision replaces any queued plan, except that quick actions (say, respond, vote, eat, equip, drop, end_conversation, group actions) happen immediately and your previous plan then resumes. Use "continue" to keep doing your current task.
 Movement: move_to {x,y | landmark: place id | target: agent/structure id}; explore {direction: north|northeast|east|southeast|south|southwest|west|northwest, quantity: distance in tiles}; follow {target, minutes}; flee {target}; wait {minutes}; guard {x,y | target, minutes}; continue {}
-Survival: gather {resource: wood|stone|metal|berries|herbs|wheat|scrap, quantity}; drink {}; collect_water {}; eat {item, quantity}; hunt {target: animal id or kind}; fish {minutes}; sleep {target: shelter id (optional), minutes}; craft {item, quantity}; treat {target: agent id or "self", item: bandage|medicine|herbs}; search {target: container id (optional)}; loot {target: body id}; pick_up {target, item}; drop {item, quantity}; equip {item}
+Survival: gather {resource: wood|stone|metal_ore|sulfur_ore|hq_ore|berries|herbs|wheat|scrap, quantity}; drink {} (nearest known fresh water or a rain collector holding water); collect_water {}; eat {item, quantity}; hunt {target: animal id or kind}; fish {minutes}; sleep {target: shelter id (optional), minutes}; craft {item, quantity}; treat {target: agent id or "self", item: bandage|medicine|herbs|medkit|syringe}; search {target: container id (optional)}; loot {target: body id}; pick_up {target, item}; drop {item, quantity}; equip {item} (a weapon, a body armour or a head armour)
 Storage & farming: store {target: storage id, items:[{item,quantity}]}; take {target: storage id, items}; plant {target: farm id}; harvest {target: farm id}; add_fuel {target: campfire id}
 Building: build {structure, x, y, forGroup: true|false, text: label/inscription; walls and fences also accept x2,y2 for a straight line}; contribute {target: construction site id} (deliver materials you carry and work on it); repair {target}; upgrade {target} (wood → stone → metal); lock {target} (needs a lock item)
 Social: talk {target: agent id, message}; say {message} (to everyone nearby); end_conversation {message}; give {target, items:[{item,quantity}], message}; pay {target, item: currency name, quantity}; offer_trade {target, give:[...], receive:[...], message} (use "currency:<name>" as an item to include recorded currency); propose_agreement {target, terms, message, obligation: {type: give_items|pay|non_aggression|none, items, currency, amount, dueInDays}} (an obligation is tracked so both sides can see whether it was kept); respond {proposalId, accept: true|false, message}; share_location {target, landmark | x,y,text, message}; steal {target: agent or storage id, item}
 Groups: create_group {name, text: purpose, value: decision rule, kind: admission policy}; invite_to_group {target, message}; join_group {target: group id}; leave_group {text: reason}; group_propose {kind: rule|repeal_rule|set_leader|expel|admit|assign_role|decision_rule|admission_policy|describe|rename|relation|issue_currency|grant_currency|dissolve, text, target, value, role, quantity}; vote {proposalId, vote: yes|no}
-Conflict: attack {target: agent or animal id, mode: until_surrender|until_dead|single}; attack_structure {target}; force_open {target: locked structure id} (break the lock); blast {target} (plant a satchel charge; it explodes after a few minutes); surrender {target, message}
+Conflict: attack {target: agent or animal id, mode: until_surrender|until_dead|single}; attack_structure {target} (with a rocket launcher you fire rockets from range); throw {item: molotov|pipe_grenade, target: agent/animal/structure id | x,y} (thrown up to about 6 tiles; less accurate further away); force_open {target: locked structure id} (break the lock); blast {target, item: satchel_charge|demolition_charge} (plant an explosive; it goes off about 8 minutes later); surrender {target, message}
 
 RESPONSE FORMAT
 Reply with exactly one JSON object and nothing else:

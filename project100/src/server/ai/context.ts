@@ -4,7 +4,8 @@
  * state (their memories, thoughts or prompts); other people are described only by what is
  * outwardly observable.
  */
-import { ITEMS, STRUCTURES, NODES, TERRAIN_NAMES, TIERS, timeOfDay, itemWeight, CARRY_CAPACITY, MINUTES_PER_DAY, darkness, seasonAt } from '../../shared/catalog';
+import { ITEMS, STRUCTURES, NODES, TERRAIN_NAMES, TIERS, RECIPES, timeOfDay, itemWeight, CARRY_CAPACITY, MINUTES_PER_DAY, darkness, seasonAt } from '../../shared/catalog';
+import { armorOf, warmthOf, STATION_TYPES, stationSatisfied } from '../sim/gear';
 import type { Simulation } from '../sim/simulation';
 import { describeVisibleActivity } from '../sim/simulation';
 import type { Agent } from '../sim/types';
@@ -61,8 +62,13 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
   if (a.surrenderedTo) cond.push('you have surrendered');
   L(cond.join(', ') + '.');
   const inv = Object.entries(a.inventory);
+  const craftable = craftableNow(sim, a);
   L(`Carrying (${itemWeight(a.inventory)}/${CARRY_CAPACITY} weight): ${inv.length ? inv.map(([k, v]) => `${v} ${k}`).join(', ') : 'nothing'}.`);
-  L(`Equipped: weapon ${a.equipped.weapon ?? 'none (bare hands)'}, armour ${a.equipped.armor ?? 'none'}.${Object.keys(a.currency).length ? ` Recorded currency: ${Object.entries(a.currency).map(([k, v]) => `${v} ${k}`).join(', ')}.` : ''}`);
+  if (craftable.length) L(`You have the materials to craft: ${craftable.join(', ')}.`);
+  const wd = a.equipped.weapon ? ITEMS[a.equipped.weapon] : undefined;
+  const ammoTxt = wd?.ammo ? ` (${a.inventory[wd.ammo] ?? 0} ${wd.ammo}${a.inventory[wd.ammo] ? '' : ': EMPTY, it only works as a club'})` : '';
+  const prot = armorOf(a), warm = warmthOf(a);
+  L(`Equipped: weapon ${a.equipped.weapon ?? 'none (bare hands)'}${ammoTxt}, body armour ${a.equipped.armor ?? 'none'}, head armour ${a.equipped.head ?? 'none'}${prot > 0 ? ` (blocks ${Math.round(prot * 100)}% of damage${warm > 0.15 ? `, ${Math.round(warm * 100)}% protection from cold` : ''})` : ''}.${Object.keys(a.currency).length ? ` Recorded currency: ${Object.entries(a.currency).map(([k, v]) => `${v} ${k}`).join(', ')}.` : ''}`);
   if (sim.zone) {
     const d = Math.hypot(a.x - sim.zone.x, a.y - sim.zone.y);
     L(`Safe zone: centre (${r0(sim.zone.x)},${r0(sim.zone.y)}), radius ${r0(sim.zone.r)}, shrinking daily. You are ${d > sim.zone.r ? `OUTSIDE it by ${r0(d - sim.zone.r)} tiles and taking damage` : `inside it (${r0(sim.zone.r - d)} tiles from the edge)`}.`);
@@ -93,6 +99,7 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
     if (o.bleeding) looks.push('bleeding');
     if (o.equipped.weapon) looks.push(`armed with a ${ITEMS[o.equipped.weapon].name.toLowerCase()}`);
     if (o.equipped.armor) looks.push(`wearing ${ITEMS[o.equipped.armor].name.toLowerCase()}`);
+    if (o.equipped.head) looks.push(`a ${ITEMS[o.equipped.head].name.toLowerCase()} on their head`);
     const relTxt = rel ? ` — your view: trust ${r0(rel.trust)}, affinity ${r0(rel.affinity)}${rel.fear > 20 ? `, fear ${r0(rel.fear)}` : ''}${rel.resentment > 20 ? `, resentment ${r0(rel.resentment)}` : ''}` : ' — you know nothing about them';
     people.push(`- ${sim.nameFor(a, id)}: ${r0(d)} tiles ${dirName(o.x - a.x, o.y - a.y)} at (${Math.floor(o.x)},${Math.floor(o.y)}), ${describeVisibleActivity(sim, o)}${looks.length ? ', ' + looks.join(', ') : ''}${g ? `, wears the colours of ${g.name} [${g.id}]` : ''}${rel ? relTxt : ' — a stranger to you'}.`);
     if (people.length >= 14) break;
@@ -118,7 +125,7 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
   if (resLines.length) L(`Resources in sight: ${resLines.join('; ')}.`);
 
   // structures in sight
-  const visStructs = [...sim.world.structures.values()].filter((s) => sim.distToStructure(a.x, a.y, s) <= vision).slice(0, 14);
+  const visStructs = [...sim.world.structures.values()].filter((s) => sim.distToStructure(a.x, a.y, s) <= vision && (s.type !== 'spike_trap' || !s.complete || a.knownStructures[s.id])).slice(0, 14);
   if (visStructs.length) {
     L('Structures in sight:');
     for (const s of visStructs) L(`- ${describeStructure(sim, a, s)}`);
@@ -142,7 +149,7 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
   for (const p of named) L(`- ${p.name} [${p.id}] at (${p.x},${p.y}), ${r0(Math.hypot(p.x - a.x, p.y - a.y))} tiles ${dirName(p.x - a.x, p.y - a.y)}${p.source === 'seen' ? '' : ` (told by ${sim.nameFor(a, p.source.slice(5))}, unverified)`}${p.note ? ` — ${p.note}` : ''}`);
   // remembered resource locations beyond sight
   const farRes: string[] = [];
-  for (const res of ['berries', 'wood', 'stone', 'metal', 'herbs', 'wheat', 'scrap']) {
+  for (const res of ['berries', 'wood', 'stone', 'metal_ore', 'sulfur_ore', 'hq_ore', 'herbs', 'wheat', 'scrap']) {
     let best: { x: number; y: number; d: number } | null = null;
     for (const kn of Object.values(a.knownNodes)) {
       if (NODES[kn.k].resource !== res || kn.a < 1) continue;
@@ -272,6 +279,23 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
   return { text: lines.join('\n'), memories: mems, keywords };
 }
 
+/** Recipes whose inputs the agent carries right now, with where they must be made. */
+function craftableNow(sim: Simulation, a: Agent): string[] {
+  const out: { txt: string; tier: number }[] = [];
+  const known = Object.keys(a.knownStructures).map((id) => sim.world.structures.get(id)).filter((s) => s && s.complete);
+  for (const [id, r] of Object.entries(RECIPES)) {
+    if (!Object.entries(r.inputs).every(([k, q]) => (a.inventory[k] ?? 0) >= q)) continue;
+    const max = Math.min(...Object.entries(r.inputs).map(([k, q]) => Math.floor((a.inventory[k] ?? 0) / q)));
+    let where = '';
+    if (r.station !== 'none') {
+      const ok = known.some((s) => stationSatisfied(s!, r.station) && (r.station !== 'campfire' || (s!.litUntil ?? 0) > sim.tick));
+      where = ok ? ` @${STATION_TYPES[r.station][0]}` : ` (needs a ${STATION_TYPES[r.station][0]}: none known)`;
+    }
+    out.push({ txt: `${id}${max > 1 ? ` (up to ${max})` : ''}${where}`, tier: ITEMS[r.output]?.tier ?? 0 });
+  }
+  return out.sort((p, q) => q.tier - p.tier).slice(0, 16).map((o) => o.txt);
+}
+
 function describeStructure(sim: Simulation, a: Agent, s: ReturnType<Simulation['world']['structures']['get']> & {}): string {
   const def = STRUCTURES[s.type];
   const owner = s.ownerId === a.id ? 'yours' : s.groupId ? `${sim.groups.get(s.groupId)?.name ?? 'a group'}'s${s.groupId === a.groupId ? ' (your group)' : ''}` : s.ownerId ? `${sim.nameFor(a, s.ownerId)}'s` : 'unowned';
@@ -284,6 +308,10 @@ function describeStructure(sim: Simulation, a: Agent, s: ReturnType<Simulation['
     if (s.locked) parts.push('LOCKED');
     if (s.hp < s.maxHp * 0.6) parts.push(`damaged (${r0(s.hp)}/${s.maxHp})`);
     if (s.type === 'campfire') parts.push((s.litUntil ?? 0) > sim.tick ? 'burning' : 'unlit (add_fuel)');
+    if (s.type === 'furnace' && (s.litUntil ?? 0) > sim.tick) parts.push('burning');
+    if (s.type === 'rain_collector') parts.push(`holds ${s.inventory.water ?? 0} water`);
+    if (s.type === 'auto_turret') parts.push(sim.isFriendlyTo(a, s) ? `armed for you; ammunition: ${(s.inventory.rifle_rounds ?? 0) + (s.inventory.bullets ?? 0)}` : 'HOSTILE to you: it fires at anyone not authorised within 8 tiles');
+    if (s.type === 'spike_trap') parts.push(sim.isFriendlyTo(a, s) ? 'hidden from outsiders' : 'a hidden spike trap you spotted');
     if (s.type === 'farm_plot') parts.push(s.cropReadyTick ? (s.cropReadyTick <= sim.tick ? 'CROPS READY' : `growing, ready ${timeOfDay(s.cropReadyTick).label}`) : 'empty');
     if (def.storage && (s.ownerId === a.id || (s.groupId && s.groupId === a.groupId))) parts.push(`contains: ${Object.entries(s.inventory).map(([k, v]) => `${v} ${k}`).join(', ') || 'nothing'}`);
     if (s.label) parts.push(`"${s.label}"`);

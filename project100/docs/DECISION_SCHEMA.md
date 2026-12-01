@@ -44,17 +44,17 @@ Parameters are flat fields on the `action` object. Ids must be copied from the s
 | `flee` | `target` | Runs away from a threat |
 | `wait` / `guard` | `minutes` (+ `x,y`/`target` for guard) | Guards on a watchtower see further and raise alerts |
 | `continue` | — | Keep doing the current task |
-| `gather` | `resource` (wood, stone, metal, berries, herbs, wheat, scrap), `quantity` | Uses known sources; ore needs a pickaxe |
-| `drink` / `collect_water` | — | Fresh water or a well; canteen needed to carry water |
+| `gather` | `resource` (wood, stone, metal_ore, sulfur_ore, hq_ore, berries, herbs, wheat, scrap), `quantity` | Uses known sources; ore needs a pickaxe, high-grade ore a metal pickaxe or jackhammer; the best tool carried sets the speed |
+| `drink` / `collect_water` | — | Fresh water, a well, or a rain collector holding water; canteen needed to carry water |
 | `eat` | `item`, `quantity` | Raw meat/fish may cause illness |
 | `hunt` | `target` (animal id or kind) | |
 | `fish` | `minutes` | Better with a rod or spear |
 | `sleep` | `target` (shelter id), `minutes` | Shelter improves rest and protects from cold |
-| `craft` | `item`, `quantity` | Recipes in the system prompt; some need a lit campfire or workshop |
-| `treat` | `target` (agent or `self`), `item` | Bandage stops bleeding; medicine cures illness |
+| `craft` | `item` (item or recipe id), `quantity` | Recipes in the system prompt, grouped by station: anywhere, lit campfire, furnace, workshop, advanced workshop, engineering bench (a better bench covers lower ones). See [ITEMS.md](ITEMS.md) |
+| `treat` | `target` (agent or `self`), `item` | Bandage stops bleeding; medicine cures illness; medkit does both and heals a lot; syringe heals fast |
 | `search` | `target` (container id) | Ruins' containers; finite |
 | `loot` / `pick_up` | `target`, `item` | Bodies and dropped items |
-| `drop`, `equip` | `item`, `quantity` | |
+| `drop`, `equip` | `item`, `quantity` | Equip a weapon, a body armour or a head armour (three slots) |
 | `store` / `take` | `target` (storage id), `items` | Taking from storage that is not yours or your group's is theft |
 | `plant` / `harvest` | `target` (farm id) | Planting needs 2 seeds; crops take about 2 days |
 | `add_fuel` | `target` (campfire id) | 2 wood ≈ 1 day of burning |
@@ -78,9 +78,10 @@ Parameters are flat fields on the `action` object. Ids must be copied from the s
 | `group_propose` | `kind`, `text`, `target`, `value`, `role`, `quantity` | Kinds: rule, repeal_rule, set_leader, expel, admit, assign_role, decision_rule, admission_policy, describe, rename, relation, issue_currency, grant_currency, dissolve |
 | `vote` | `proposalId`, `vote` | Resolved by the group's own decision rule |
 | `attack` | `target` (agent/animal), `mode` (until_surrender, until_dead, single) | |
-| `attack_structure` | `target` | Breaks walls, gates, anything |
+| `attack_structure` | `target` | Breaks walls, gates, anything; with a rocket launcher, fires rockets from range |
+| `throw` | `item` (molotov, pipe_grenade), `target` (agent/animal/structure) or `x,y` | Thrown up to ~6 tiles, less accurate with distance; splash damage; fire burns wooden buildings |
 | `force_open` | `target` | Breaks a lock over time; noisy, owners nearby are alerted |
-| `blast` | `target` | Plants a `satchel_charge`; explodes ~8 minutes later, wrecking structures and hurting anyone within 3 tiles |
+| `blast` | `target`, `item` (satchel_charge, demolition_charge) | Plants an explosive; it goes off ~8 minutes later, wrecking structures and hurting anyone within 3 tiles |
 | `surrender` | `target`, `message` | |
 
 ## Reflection schema (nightly, full-memory LLM agents)

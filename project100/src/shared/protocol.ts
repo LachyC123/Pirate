@@ -37,6 +37,8 @@ export interface AgentFrame {
   f: number;          // facing 0=down 1=left 2=right 3=up
   a: string;          // animation: idle|walk|work|attack|sleep|dead|talk|build|eat
   w?: string;         // weapon or tool in hand
+  ar?: string;        // body armour worn
+  hd?: string;        // head armour worn
   h: number;          // health
   g?: string;         // group id
   s?: number;         // status flags bitmask (see FLAG_*)
@@ -90,7 +92,7 @@ export type ServerMessage =
   | { t: 'containers'; containers: ContainerView[] }
   | { t: 'events'; events: WorldEventView[] }
   | { t: 'speech'; agentId: string; text: string; tick: number; kind: 'say' | 'think' }
-  | { t: 'fx'; kind: 'arrow' | 'bullet' | 'hit' | 'death' | 'explosion'; x: number; y: number; x2?: number; y2?: number }
+  | { t: 'fx'; kind: 'arrow' | 'bullet' | 'hit' | 'death' | 'explosion' | 'throw' | 'rocket' | 'fire'; x: number; y: number; x2?: number; y2?: number }
   | { t: 'stats'; stats: StatsView }
   | { t: 'agents'; agents: AgentSummary[] }
   | { t: 'groups'; groups: GroupView[] }

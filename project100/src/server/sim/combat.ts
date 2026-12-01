@@ -2,6 +2,7 @@ import { ITEMS, ANIMALS } from '../../shared/catalog';
 import type { Simulation } from './simulation';
 import type { Agent, Animal, Structure } from './types';
 import { onAggression } from './social';
+import { armorOf } from './gear';
 
 export function weaponOf(sim: Simulation, a: Agent): { id: string | null; damage: number; range: number; ammo?: string; ranged: boolean } {
   const w = a.equipped.weapon;
@@ -21,17 +22,31 @@ export function attackAgent(sim: Simulation, a: Agent, t: Agent): boolean {
   a.combatTarget = t.id;
   faceTowards(a, t.x, t.y);
   const dist = Math.hypot(t.x - a.x, t.y - a.y);
+  const ex = wpn.id ? ITEMS[wpn.id].explosive : undefined;
+  if (ex && wpn.ammo) {
+    // rockets: the blast does the damage, a near miss still hurts
+    const off = Math.max(0, dist - 3) * 0.1 * (1 - a.skills.combat / 150);
+    const x = t.x + (sim.rng.next() - 0.5) * 2 * off, y = t.y + (sim.rng.next() - 0.5) * 2 * off;
+    sim.listeners.fx?.('rocket', a.x, a.y, x, y);
+    sim.explosions.push({ x, y, at: sim.tick + 1, target: null, by: a.id, item: wpn.id! });
+    sim.skillUp(a, 'combat', 0.3);
+    return false;
+  }
   let hit = 0.68 + (a.skills.combat - t.skills.combat) / 250;
   if (wpn.ranged) {
     const cover = sim.world.obstruction(a.x, a.y, t.x, t.y);
     hit -= Math.min(0.5, cover * 0.3) + Math.max(0, dist - 4) * 0.03;
-    sim.listeners.fx?.(wpn.ammo === 'bullets' ? 'bullet' : 'arrow', a.x, a.y, t.x, t.y);
+    sim.listeners.fx?.(wpn.ammo === 'arrows' ? 'arrow' : 'bullet', a.x, a.y, t.x, t.y);
+    if (wpn.id && ITEMS[wpn.id].cooldown === 1) hit -= 0.06; // automatic fire is less accurate per shot
   }
   if (t.sleeping || t.surrenderedTo) hit += 0.25;
   sim.skillUp(a, 'combat', 0.3);
   if (!sim.rng.chance(Math.max(0.08, Math.min(0.97, hit)))) return false;
   let dmg = wpn.damage * sim.config.combatLethality * (0.75 + sim.rng.next() * 0.5) * (1 + a.skills.combat / 250);
-  const armor = t.equipped.armor ? ITEMS[t.equipped.armor]?.armor ?? 0 : 0;
+  if (wpn.ammo === 'shells') dmg *= Math.max(0.25, 1 - Math.max(0, dist - 1.5) / wpn.range * 0.8); // spread
+  let armor = armorOf(t);
+  if (wpn.id === 'war_hammer') armor *= 0.6; // crushes through armour
+  if (wpn.ammo === 'rifle_rounds') armor *= 0.8;
   dmg *= 1 - armor;
   a.stats.damageDealt += dmg;
   sim.listeners.fx?.('hit', t.x, t.y);
@@ -41,8 +56,10 @@ export function attackAgent(sim: Simulation, a: Agent, t: Agent): boolean {
 
 export function damageAgent(sim: Simulation, t: Agent, dmg: number, attacker: Agent | null, weapon: string | null, cause?: string) {
   t.health -= dmg;
-  const bladed = weapon && ['knife', 'sword', 'spear', 'axe', 'bow', 'pistol'].includes(weapon);
-  if (bladed && sim.rng.chance(weapon === 'pistol' ? 0.6 : 0.3)) t.bleeding = Math.min(3, t.bleeding + 1);
+  const wd = weapon ? ITEMS[weapon] : undefined;
+  const gun = !!wd?.ammo && wd.ammo !== 'arrows';
+  const bladed = weapon && (gun || wd?.ammo === 'arrows' || ['knife', 'bone_knife', 'machete', 'sword', 'spear', 'axe', 'metal_axe', 'chainsaw'].includes(weapon));
+  if (bladed && sim.rng.chance(gun ? 0.6 : 0.3)) t.bleeding = Math.min(3, t.bleeding + 1);
   if (t.sleeping) {
     t.sleeping = false; t.sleepingIn = null; t.anim = 'idle';
     sim.feedback(t, 'You were woken by an attack!', 'event');
@@ -93,7 +110,7 @@ export function reflexOnAttack(sim: Simulation, t: Agent, attacker: Agent) {
 
 export function attackAnimal(sim: Simulation, a: Agent, an: Animal): boolean {
   const wpn = weaponOf(sim, a);
-  if (wpn.ammo) { sim.removeItem(a.inventory, wpn.ammo, 1); sim.consumed(wpn.ammo, 1); sim.listeners.fx?.(wpn.ammo === 'bullets' ? 'bullet' : 'arrow', a.x, a.y, an.x, an.y); }
+  if (wpn.ammo) { sim.removeItem(a.inventory, wpn.ammo, 1); sim.consumed(wpn.ammo, 1); sim.listeners.fx?.(wpn.ammo === 'arrows' ? 'arrow' : wpn.ammo === 'rockets' ? 'rocket' : 'bullet', a.x, a.y, an.x, an.y); }
   a.anim = 'attack';
   faceTowards(a, an.x, an.y);
   const hit = 0.55 + a.skills.hunting / 200 + (wpn.ranged ? 0.05 : 0);
@@ -108,8 +125,9 @@ export function attackAnimal(sim: Simulation, a: Agent, an: Animal): boolean {
 
 export function damageStructure(sim: Simulation, a: Agent, s: Structure): boolean {
   const wpn = weaponOf(sim, a);
-  const tool = a.equipped.weapon === 'axe' || a.equipped.weapon === 'hammer' || a.inventory.axe || a.inventory.hammer;
-  const dmg = (wpn.ranged ? 2 : wpn.damage) * (tool ? 2 : 1) * (0.8 + sim.rng.next() * 0.4);
+  const inv = a.inventory;
+  const tool = inv.jackhammer || inv.chainsaw ? 4 : inv.war_hammer ? 3 : inv.axe || inv.metal_axe || inv.hammer || inv.pickaxe || inv.metal_pickaxe ? 2 : 1;
+  const dmg = (wpn.ranged ? 2 : wpn.damage) * tool * (0.8 + sim.rng.next() * 0.4) / (1 + (s.tier ?? 0) * 0.5);
   a.anim = 'attack';
   faceTowards(a, s.x + s.w / 2, s.y + s.h / 2);
   s.hp -= dmg;
