@@ -5,7 +5,8 @@
 import { art } from '../../src/client/game/art';
 import { TILE, CHAR_W, CHAR_H, CHAR_COLS } from '../../src/client/game/art/contract';
 import { ARMOR_BODY, ARMOR_HEAD } from '../../src/client/game/art/armor';
-import { T, ITEM_IDS, STRUCTURES } from '../../src/shared/catalog';
+import { missingIcons } from '../../src/client/game/art/check';
+import { T, ITEM_IDS, ITEMS, STRUCTURES } from '../../src/shared/catalog';
 import type { Appearance } from '../../src/shared/protocol';
 
 declare global { interface Window { __done?: boolean; __timing?: Record<string, number> } }
@@ -272,6 +273,110 @@ function wornSheet(a: Appearance, items: string[]): HTMLCanvasElement {
   labelled(sec, document.createTextNode(`unknown id -> ${art.drawArmorSheet('sword') === null ? 'null' : 'NOT NULL'}`) as unknown as HTMLElement, '');
 }
 
+// ------------------------------------------------------------------ expansion II
+const NEW_IDS = ITEM_IDS.slice(ITEM_IDS.indexOf('rope'), ITEM_IDS.indexOf('blood_bag') + 1);
+function iconRow(sec: HTMLElement, name: string, ids: string[], k = 4) {
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:8px;align-items:flex-end;width:100%;flex-wrap:wrap';
+  const lab = document.createElement('div'); lab.textContent = name; lab.style.cssText = 'width:110px;color:#f0e6cc'; row.appendChild(lab);
+  for (const id of ids) labelled(row, scaled(art.drawItemIcon(id), k, NEW_IDS.includes(id) ? '#2c3238' : '#3a3030'), id);
+  sec.appendChild(row);
+}
+{
+  const missing = missingIcons();
+  const sec = section('expansion', `Expansion II icons (4x), grouped by tier / category. missingIcons() = [${missing.join(', ')}] (${missing.length})`);
+  const tierNames = ['primitive', 'salvage', 'gunsmith', 'military'];
+  const gear = NEW_IDS.filter((id) => ['weapon', 'tool', 'armor', 'attachment'].includes(ITEMS[id].category));
+  for (let tr = 0; tr < 4; tr++) {
+    const ids = gear.filter((id) => (ITEMS[id].tier ?? 1) === tr);
+    iconRow(sec, `${tierNames[tr]} weapons`, ids.filter((id) => ITEMS[id].category === 'weapon'));
+    iconRow(sec, `${tierNames[tr]} tools`, ids.filter((id) => ITEMS[id].category === 'tool' || ITEMS[id].category === 'attachment'));
+    iconRow(sec, `${tierNames[tr]} armour`, ids.filter((id) => ITEMS[id].category === 'armor'));
+  }
+  const ammo = ['arrows', 'bone_arrows', 'fire_arrows', 'hv_arrows', 'shells', 'handmade_shells', 'slug_shells', 'bullets', 'hv_pistol_rounds', 'incendiary_pistol_rounds', 'rifle_rounds', 'incendiary_rifle_rounds', 'explosive_rifle_rounds', 'rockets', 'launcher_grenade', 'nails'];
+  iconRow(sec, 'ammo (base in red)', ammo);
+  iconRow(sec, 'materials', NEW_IDS.filter((id) => ITEMS[id].category === 'material'));
+  iconRow(sec, 'valuables', NEW_IDS.filter((id) => ITEMS[id].category === 'valuable'));
+  iconRow(sec, 'food & drink', NEW_IDS.filter((id) => ITEMS[id].category === 'food' || ITEMS[id].category === 'drink'));
+  iconRow(sec, 'medical', NEW_IDS.filter((id) => ITEMS[id].category === 'medical'));
+}
+{
+  const sec = section('expansion-held', 'Expansion II held sprites (4x) on grass: the canvas is centred on the hand (red dot); then in the hand of a figure (3x, placed and tilted as WorldScene does): idle right, attacking left, working down');
+  const ids = NEW_IDS.filter((id) => art.drawHeldItem(id));
+  for (const id of ids) {
+    const h = art.drawHeldItem(id)!;
+    const bg = backdrop(2, 2);
+    const c = document.createElement('canvas'); c.width = 24; c.height = 24;
+    const x = c.getContext('2d')!;
+    x.drawImage(bg, 0, 0);
+    x.drawImage(h, 12 - h.width / 2, 12 - h.height / 2);
+    x.fillStyle = 'rgba(255,40,40,0.8)'; x.fillRect(12, 12, 1, 1);
+    labelled(sec, scaled(c, 4), `${id}${h.width > 16 ? ' (20)' : ''}`);
+  }
+  const perRow = 18, poses = 3, cellH = CHAR_H + 2;
+  const nRows = Math.ceil(ids.length / perRow);
+  const strip = document.createElement('canvas');
+  strip.width = perRow * CHAR_W; strip.height = nRows * poses * cellH + nRows * 6;
+  const sx = strip.getContext('2d')!;
+  sx.imageSmoothingEnabled = false;
+  ids.forEach((id, i) => {
+    const a = looks[i % looks.length];
+    const sheet = art.drawCharacterSheet(a);
+    const h = art.drawHeldItem(id)!;
+    const gx = (i % perRow) * CHAR_W, gy = Math.floor(i / perRow) * (poses * cellH + 6);
+    [[2, 0], [1, 5], [0, 3]].forEach(([row, col], k) => {
+      const ox = gx, oy = gy + k * cellH;
+      const fx = ox + CHAR_W / 2, fy = oy + CHAR_H - 2;
+      const side = row === 1 ? -1 : 1;
+      const draw = () => {
+        sx.save();
+        sx.translate(fx + side * 6, fy - 9);
+        sx.rotate(side * 0.2);
+        if (row === 1) sx.scale(-1, 1);
+        sx.drawImage(h, -h.width / 2, -h.height / 2);
+        sx.restore();
+      };
+      if (row === 3) draw();
+      sx.drawImage(sheet, col * CHAR_W, row * CHAR_H, CHAR_W, CHAR_H, ox, oy, CHAR_W, CHAR_H);
+      if (row !== 3) draw();
+    });
+  });
+  const bg = backdrop(Math.ceil(strip.width / TILE), Math.ceil(strip.height / TILE));
+  const c2 = document.createElement('canvas'); c2.width = strip.width; c2.height = strip.height;
+  const x2 = c2.getContext('2d')!; x2.drawImage(bg, 0, 0); x2.drawImage(strip, 0, 0);
+  const wrap = document.createElement('div'); wrap.style.cssText = 'width:100%';
+  wrap.appendChild(scaled(c2, 3));
+  sec.appendChild(wrap);
+}
+{
+  const sec = section('expansion-armor', 'Expansion II armour on builds 0/1/2 (2x): idle down / left / right / up, walkA, attackA, attackB, workA');
+  const NEW_BODY = ARMOR_BODY.filter((id) => NEW_IDS.includes(id));
+  const NEW_HEAD = ARMOR_HEAD.filter((id) => NEW_IDS.includes(id));
+  const all = [...NEW_BODY.map((b) => [b]), ...NEW_HEAD.map((h) => [h]), ['hazmat_suit', 'gas_mask'], ['tactical_vest', 'kevlar_helmet'], ['juggernaut_armor', 'bucket_helmet'], ['ghillie_suit', 'night_vision'], ['fur_cloak', 'bone_helmet']];
+  const frames: [number, number][] = [[0, 0], [1, 0], [2, 0], [3, 0], [0, 1], [1, 5], [2, 6], [0, 3]];
+  const strip = document.createElement('canvas');
+  strip.width = frames.length * 3 * CHAR_W; strip.height = all.length * CHAR_H;
+  const ctx = strip.getContext('2d')!;
+  all.forEach((items, i) => {
+    for (let b = 0; b < 3; b++) {
+      const a: Appearance = { skin: (i + b) % 6, hair: (i * 3 + b) % 8, hairStyle: (i + b * 2) % 6, shirt: (i * 5 + b) % 12, pants: (i + b) % 6, build: b, accessory: (i + b) % 4 };
+      const sh = wornSheet(a, items);
+      frames.forEach(([r, c], k) => ctx.drawImage(sh, c * CHAR_W, r * CHAR_H, CHAR_W, CHAR_H, (b * frames.length + k) * CHAR_W, i * CHAR_H, CHAR_W, CHAR_H));
+    }
+  });
+  const bg = backdrop(Math.ceil(strip.width / TILE), Math.ceil(strip.height / TILE));
+  const c2 = document.createElement('canvas'); c2.width = strip.width; c2.height = strip.height;
+  const x2 = c2.getContext('2d')!; x2.drawImage(bg, 0, 0); x2.drawImage(strip, 0, 0);
+  labelled(sec, scaled(c2, 2), all.map((x) => x.join('+')).join(' | '));
+  const pairs: [string[], Appearance][] = [
+    [['hazmat_suit', 'gas_mask'], looks[2]],
+    [['juggernaut_armor', 'kevlar_helmet'], looks[6]],
+    [['ghillie_suit'], looks[1]],
+    [['road_sign_vest', 'bucket_helmet'], looks[3]],
+  ];
+  for (const [items, a] of pairs) labelled(sec, scaled(wornSheet(a, items), 2, '#5d7f3d'), items.join(' + ') + ' (full sheet)');
+}
+
 // ------------------------------------------------------------------ terrain
 function synthTerrain(W: number, H: number): Uint8Array {
   const t = new Uint8Array(W * H).fill(T.GRASS);
@@ -412,6 +517,9 @@ function synthTerrain(W: number, H: number): Uint8Array {
   person(looks[1], 21, 7.6, 2, 3, 'jackhammer', ['scrap_armor', 'metal_helmet']);
   person(looks[3], 24.5, 11.8, 1, 0, 'assault_rifle', ['plate_armor', 'heavy_helmet']);
   person(looks[5], 14, 14.6, 0, 0, 'torch', ['winter_coat', 'hide_hood']);
+  person(looks[7], 6.5, 10.6, 2, 0, 'riot_shield', ['tactical_vest', 'kevlar_helmet']);
+  person(looks[4], 19.5, 15.8, 1, 5, 'longsword', ['chainmail', 'bone_helmet']);
+  person(looks[2], 4.5, 15.6, 2, 0, 'lantern', ['ghillie_suit', 'night_vision']);
   animal('deer', 3.5, 7, 1); animal('rabbit', 15, 3, 0); animal('wolf', 27.5, 16.8, 1); animal('boar', 24, 3.5, 2);
   items.sort((a, b) => a.y - b.y).forEach((i) => i.draw());
   sec.appendChild(scaled(c, 2));

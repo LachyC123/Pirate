@@ -657,9 +657,8 @@ function flashlight(s: Spr, lit: boolean) {
   s.p(12, 2, GUNMETAL.base); s.p(14, 4, GUNMETAL.base); s.p(14, 5, GUNMETAL.sh);
   if (lit) {
     // beam fanning out to the upper-right
-    for (let k = 1; k <= 3; k++) for (let j = -k; j <= k; j++) {
-      const x = 13 + k + (j > 0 ? j : 0), y = 3 - k + (j < 0 ? -j : 0) + (j > 0 ? j : 0) - (j > 0 ? j : 0);
-      s.pa(x + (j < 0 ? -1 : 0), y + (j < 0 ? 0 : j), '#fff2b0', 0.55 - k * 0.12);
+    for (const [x, y, a] of [[14, 2, 0.7], [14, 1, 0.6], [15, 2, 0.6], [13, 1, 0.5], [15, 3, 0.5], [15, 1, 0.45], [14, 0, 0.4], [15, 0, 0.3], [13, 0, 0.3]] as [number, number, number][]) {
+      if (!s.has(x, y)) s.pa(x, y, '#fff6c8', a);
     }
   }
 }
