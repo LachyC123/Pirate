@@ -62,7 +62,7 @@ Paste keys on the setup screen (from the computer running the app), or put them 
 
 | Provider | Variable | Notes |
 |---|---|---|
-| Anthropic Claude | `ANTHROPIC_API_KEY` | Official SDK, cached system prompt, schema-constrained output, effort control, server-side refusal fallback (the model that actually served each request is recorded) |
+| Anthropic Claude | `ANTHROPIC_API_KEY` | Official SDK, cached system prompt, effort control, server-side refusal fallback (the model that actually served each request is recorded) |
 | OpenAI | `OPENAI_API_KEY` | Chat Completions, JSON mode, reasoning effort for reasoning models |
 | Google Gemini | `GEMINI_API_KEY` | Generative Language API, JSON response mode; key sent in a header |
 | OpenRouter | `OPENROUTER_API_KEY` | Any model OpenRouter offers |
