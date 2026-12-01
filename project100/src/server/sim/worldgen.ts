@@ -129,9 +129,15 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
     }, 0, 200000);
     if (!path) continue;
     let steps = 0;
-    for (const [px, py] of path) {
+    let prevP: [number, number] | null = null;
+    const riverPath: [number, number][] = [];
+    for (const p of path) {
+      if (prevP && prevP[0] !== p[0] && prevP[1] !== p[1]) riverPath.push([prevP[0], p[1]]);
+      riverPath.push(p); prevP = p;
+    }
+    for (const [px, py] of riverPath) {
       steps++;
-      const width = steps > path.length * 0.55 ? 1 : 0;
+      const width = steps > riverPath.length * 0.55 ? 1 : 0;
       for (let dy = -width; dy <= width; dy++) for (let dx = -width; dx <= width; dx++) {
         const xx = px + dx, yy = py + dy;
         if (!inb(xx, yy)) continue;
@@ -146,7 +152,7 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
         const i = idx(xx, yy);
         if (terrain[i] === T.MOUNTAIN || terrain[i] === T.ROCK) terrain[i] = T.DIRT;
       }
-      if (isSeaish(terrain[idx(px, py)]) && steps > path.length - 2) break;
+      if (isSeaish(terrain[idx(px, py)]) && steps > riverPath.length - 2) break;
     }
     // fords every ~30 tiles
     for (let k = 20; k < path.length - 5; k += rng.int(26, 40)) {
@@ -392,7 +398,17 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
       }, 0, 200000);
       if (!path) continue;
       let onBridge = false;
-      for (const [x, y] of path) {
+      const roadPath: [number, number][] = [];
+      let prevR: [number, number] = [A.x, A.y];
+      for (const p of path) {
+        if (prevR[0] !== p[0] && prevR[1] !== p[1]) {
+          const c1: [number, number] = [prevR[0], p[1]], c2: [number, number] = [p[0], prevR[1]];
+          const ok = (c: [number, number]) => { const t = terrain[idx(c[0], c[1])]; return t !== T.MOUNTAIN && t !== T.RUIN_WALL && t !== T.FLOOR && t !== T.DEEP_WATER; };
+          roadPath.push(ok(c1) ? c1 : c2);
+        }
+        roadPath.push(p); prevR = p;
+      }
+      for (const [x, y] of roadPath) {
         const i = idx(x, y);
         const t = terrain[i];
         if (t === T.WATER || t === T.SHALLOW) {

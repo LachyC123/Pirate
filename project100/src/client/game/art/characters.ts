@@ -6,7 +6,7 @@
  */
 import type { Appearance } from '../../../shared/protocol';
 import { CHAR_W, CHAR_H, CHAR_COLS, CHAR_ROWS } from './contract';
-import { Spr, shadow, canvas, ctx2d, mix, lt, hash, type C } from './px';
+import { Spr, shadow, canvas, ctx2d, mix, lt, hash } from './px';
 import {
   SKIN, HAIR, SHIRT, PANTS, SHOE, EYE, BELT, BUCKLE, CAP, SCARF, PACK, PACK_STRAP, BEDROLL, BLANKET,
   CLOTH, type Ramp3,
@@ -123,7 +123,6 @@ function headSide(s: Spr, L: Look, hx: number, hy: number, eyes: Eyes) {
   headRows(hx).forEach(([a, b], r) => s.hl(a, b, hy + r, K.base));
   for (let r = 2; r <= 7; r++) s.p(hx + 9, hy + r, K.sh);
   s.p(hx + 8, hy + 8, K.sh); s.hl(hx + 2, hx + 7, hy + 9, K.sh);
-  s.p(hx + 1, hy + 9, null);
   s.p(hx - 1, hy + 6, K.base); // nose
   s.p(hx, hy + 3, K.hi); s.p(hx, hy + 4, K.hi);
   s.p(hx + 5, hy + 5, K.sh); s.p(hx + 5, hy + 6, K.deep); s.p(hx + 6, hy + 5, K.sh); // ear
@@ -234,7 +233,8 @@ function hairBack(s: Spr, L: Look, hx: number, hy: number) {
     for (let y = hy + 3; y <= hy + 11; y++) m.row(y, hx - 1, hx + 10);
     for (let x = hx; x <= hx + 9; x++) if ((x + hy) % 3 !== 0) m.set(x, hy + 12);
   }
-  m.paint(s, L.H, { hiX: hx + 4, hiY: hy + 1, shX: hx + 7, strands: hy + 3 });
+  m.paint(s, L.H, { hiX: hx + 4, hiY: hy + 1, shX: hx + 7, strands: st === 1 ? hy + 4 : undefined });
+  if (st !== 1 && st !== 4) { s.p(hx + 3, hy + 2, L.H.sh); s.p(hx + 5, hy + 3, L.H.sh); s.p(hx + 4, hy + 5, L.H.sh); }
   if (st === 2) {
     s.hl(hx + 4, hx + 5, hy + 6, L.tie);
     for (let y = hy + 7; y <= hy + 11; y++) { s.p(hx + 4, y, L.H.base); s.p(hx + 5, y, L.H.sh); }
@@ -246,7 +246,7 @@ function hairBack(s: Spr, L: Look, hx: number, hy: number) {
 function bunBall(s: Spr, L: Look, bx: number, by: number) {
   const H = L.H;
   s.ell(bx, by, 2.4, 1.9, H.base);
-  s.hl(Math.ceil(bx - 2), Math.floor(bx + 2), Math.round(by + 2), L.tie);
+  s.hl(Math.round(bx - 0.5), Math.round(bx + 0.5), Math.round(by + 2), L.tie);
   s.p(bx - 1.5, by - 1, H.hi); s.p(bx - 0.5, by - 1.5, H.hi); s.p(bx - 1.5, by, H.hi);
   s.p(bx + 1.5, by + 0.5, H.sh); s.p(bx + 0.5, by + 1, H.sh); s.p(bx + 2.5, by, H.sh);
 }
@@ -630,7 +630,7 @@ function portraitBust(L: Look): Spr {
   }
   s.p(16, hy + 10, K.sh); s.p(16, hy + 11, K.sh); s.p(15, hy + 11, K.sh);
   const lip = mix(K.sh, '#8a3a36', 0.4);
-  s.hl(14, 17, hy + 13, lip); s.p(14, hy + 13, mix(K.sh, lip, 0.5));
+  s.hl(15, 16, hy + 13, lip); s.p(14, hy + 12, mix(K.sh, lip, 0.4)); s.p(17, hy + 12, mix(K.sh, lip, 0.4)); s.hl(15, 16, hy + 14, K.hi);
   const blush = mix(K.base, '#e0705e', 0.3);
   s.hl(9, 10, hy + 11, blush); s.hl(21, 22, hy + 11, blush);
   // hair front
@@ -721,4 +721,3 @@ export function drawPortrait(a: Appearance, size: number): HTMLCanvasElement {
   return out;
 }
 
-export type { C };

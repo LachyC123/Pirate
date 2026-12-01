@@ -15,14 +15,14 @@ const FIRST_NAMES = [
 ];
 
 const BACKGROUNDS = [
-  'former nurse', 'mechanic', 'schoolteacher', 'farmhand', 'carpenter', 'accountant', 'army veteran', 'chef', 'student', 'shopkeeper',
+  'nurse', 'mechanic', 'schoolteacher', 'farmhand', 'carpenter', 'accountant', 'army veteran', 'chef', 'student', 'shopkeeper',
   'hunter', 'fisher', 'electrician', 'social worker', 'truck driver', 'paramedic', 'librarian', 'construction worker', 'lawyer', 'gardener',
   'musician', 'priest', 'security guard', 'tailor', 'pharmacist', 'miner', 'baker', 'park ranger', 'office clerk', 'blacksmith hobbyist',
   'factory worker', 'translator', 'veterinarian', 'salesperson', 'boxer', 'engineer', 'nanny', 'bartender', 'scout leader', 'retired police officer',
 ];
 
 const BACKGROUND_SKILLS: Record<string, Partial<Record<Skill, number>>> = {
-  'former nurse': { medicine: 45 }, paramedic: { medicine: 40, combat: 5 }, pharmacist: { medicine: 35 }, veterinarian: { medicine: 25, hunting: 10 },
+  'nurse': { medicine: 45 }, paramedic: { medicine: 40, combat: 5 }, pharmacist: { medicine: 35 }, veterinarian: { medicine: 25, hunting: 10 },
   mechanic: { crafting: 35 }, engineer: { crafting: 25, building: 20 }, electrician: { crafting: 25 }, 'blacksmith hobbyist': { crafting: 40 },
   carpenter: { building: 40, crafting: 15 }, 'construction worker': { building: 40 }, 'factory worker': { crafting: 20, building: 10 },
   farmhand: { farming: 40, foraging: 15 }, gardener: { farming: 30, foraging: 20 }, chef: { cooking: 45 }, baker: { cooking: 35 }, bartender: { persuasion: 20, cooking: 10 },

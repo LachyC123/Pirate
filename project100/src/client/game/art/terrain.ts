@@ -21,8 +21,8 @@ const SAND = P('#b49866', '#c4aa78', '#d1b986', '#dcc594', '#e6d1a2', '#efdeb6')
 const WETSAND = P('#a18860', '#ae9468');
 const DIRT = P('#5e432e', '#6e5038', '#7e5e42', '#8c6b4c', '#9a7957', '#a98864');
 const ROCKG = P('#56524b', '#625d55', '#6e695f', '#7b766b', '#888277', '#979185', '#a7a195');
-const MTN = P('#4d4640', '#5a524a', '#675e55', '#756b60', '#83786b', '#928677', '#a29684');
-const FACE = P('#211d1c', '#2b2624', '#36302c', '#423a34', '#4e453d', '#5b5147');
+const MTN = P('#5a524a', '#685f55', '#766c60', '#84796b', '#918676', '#a09382', '#b2a592');
+const FACE = P('#1b1718', '#241f1f', '#2e2826', '#39312d', '#443a34', '#50443b');
 const ROAD = P('#3a3835', '#42403c', '#4a4743', '#524f4a', '#5b5852', '#66625b');
 const PAINT = col('#b9a86a');
 const PLANK = P('#4a3524', '#5a422d', '#6a4f36', '#7a5d40', '#8a6b4a', '#9a7a56');
@@ -102,7 +102,7 @@ function baseColor(t: number, wx: number, wy: number, c: Ctx): number {
       let i = 2 + (a > 0.62 ? 1 : a < 0.36 ? -1 : 0);
       if (b > 0.72) i++; else if (b < 0.3) i--;
       if (h < 0.08) i--; else if (h > 0.95) i++;
-      if (h > 0.975) return LITTER[(wx + wy) % 3];
+      if (h > 0.992) return LITTER[(wx + wy) % 3];
       return FOREST[clampI(i, FOREST.length)];
     }
     case T.SAND: {
@@ -208,7 +208,9 @@ export function renderTerrainChunk(
       const t = tAt(tx, ty);
       for (let k = 0; k < 8; k++) nb[k] = tAt(tx + DIRS[k][0], ty + DIRS[k][1]);
       const bx = (tx - tx0) * TILE, by = (ty - ty0) * TILE;
-      const ctxT: TileCtx = { t, nb, tx, ty, bx, by, W, buf, eff, c };
+      let nWater = false, nCliff = false, nWall = false;
+      for (let k = 0; k < 8; k++) { const n = nb[k]; if (isWater(n)) nWater = true; else if (n === T.MOUNTAIN) nCliff = true; else if (n === T.RUIN_WALL) nWall = true; }
+      const ctxT: TileCtx = { t, nb, tx, ty, bx, by, W, buf, eff, c, nWater, nCliff, nWall };
       switch (t) {
         case T.MOUNTAIN: paintMountain(ctxT); break;
         case T.RUIN_WALL: paintWall(ctxT); break;
@@ -233,11 +235,14 @@ export function renderTerrainChunk(
 interface TileCtx {
   t: number; nb: number[]; tx: number; ty: number; bx: number; by: number; W: number;
   buf: Uint32Array; eff: Uint8Array; c: Ctx;
+  /** any neighbour of these kinds (fast paths) */
+  nWater: boolean; nCliff: boolean; nWall: boolean;
 }
 
 /** Shared post-effects for ground-level land pixels: beaches, cliff/wall shadows. */
 function landEdges(k: TileCtx, px: number, py: number, wx: number, wy: number, v: number, own: number, skipWater = false): number {
   const { nb, c } = k;
+  if (!k.nCliff && !k.nWall && (skipWater || !k.nWater)) return v;
   let dWater = 99, dCliff = 99;
   for (let d = 0; d < 8; d++) {
     const n = nb[d];
@@ -348,61 +353,71 @@ function paintSoft(k: TileCtx) {
 
 // ------------------------------------------------------------------ cliffs
 
-function mtnLevel(c: Ctx, wx: number, wy: number) {
-  return Math.floor((c.nM.at(wx, wy) * 0.75 + c.nM2.at(wx, wy) * 0.25) * 6);
-}
-
+/**
+ * Mountains are a raised mass seen in 3/4 view: lumpy rock plateau on top, a tall dark cliff face
+ * with lighter ledges wherever the tile to the south is open ground, narrow side faces east/west.
+ */
 function paintMountain(k: TileCtx) {
   const { nb, bx, by, W, buf, eff, c } = k;
   const wx0 = k.tx * TILE, wy0 = k.ty * TILE;
   const M = T.MOUNTAIN;
   const openS = nb[1] !== M, openN = nb[0] !== M, openW = nb[2] !== M, openE = nb[3] !== M;
+  const openSW = nb[6] !== M, openSE = nb[7] !== M;
   for (let px = 0; px < TILE; px++) {
     const wx = wx0 + px;
-    const faceTop = openS ? 5 + Math.floor((c.nC.at(wx, wy0) * 0.6 + hash(Math.floor(wx / 3), k.ty, c.seed + 80) * 0.4) * 3) : 99;
+    const jag = Math.floor((c.nC.at(wx, wy0) * 0.6 + hash(Math.floor(wx / 3), k.ty, c.seed + 80) * 0.4) * 3);
+    let faceTop = openS ? 3 + jag : 99;
+    // continue a neighbouring face around inner corners so faces join up
+    if (!openS && ((openSW && px < 3) || (openSE && px > 12))) faceTop = 99;
+    const ledge = 6 + Math.floor(hash(Math.floor(wx / 5), k.ty, c.seed + 81) * 3);
     for (let py = 0; py < TILE; py++) {
       const wy = wy0 + py;
       const h = hash(wx, wy, c.seed + 77);
       let v: number;
       if (py >= faceTop) {
-        // vertical cliff face
+        // tall cliff face with lighter ledges
         const f = py - faceTop;
-        if (f === 0) v = MTN[5];
-        else if (f === 1) v = FACE[1];
+        const streak = hash(wx, k.ty, c.seed + 78);
+        if (f === 0) v = MTN[6];
+        else if (f === 1) v = MTN[3];
+        else if (f === 2) v = FACE[1];
+        else if (py === ledge && f > 3) v = (h < 0.8 ? MTN[2] : MTN[3]);
+        else if (py === ledge + 1 && f > 4) v = FACE[0];
         else {
-          const streak = hash(wx, 0, c.seed + 78);
-          let i = 4 - Math.floor((f - 1) / 3) + (streak > 0.7 ? 1 : streak < 0.25 ? -1 : 0);
+          let i = 3 - Math.floor((f - 2) / 5) + (streak > 0.72 ? 1 : streak < 0.25 ? -1 : 0);
           if (h < 0.1) i--;
-          if ((wx + Math.floor(wy / 3)) % 5 === 0 && f > 2) i--;
+          if (((wx + Math.floor(wy / 4)) % 4) === 0) i--;
           if (openW && px < 3) i++;
-          if (openE && px > 12) i--;
+          if (openE && px > 12) i -= 2;
           v = FACE[clampI(i, FACE.length)];
-          // horizontal strata cracks
-          if (hash(Math.floor(wx / 4), wy, c.seed + 79) < 0.12) v = FACE[0];
+          if (hash(Math.floor(wx / 3), wy, c.seed + 79) < 0.07) v = FACE[0];
         }
-        if (py === 15) v = FACE[0];
+        if (py === 15) v = mixN(v, SHADE, 0.5);
       } else {
-        // plateau with terrace ledges
-        const L0 = mtnLevel(c, wx, wy);
-        const Lb = mtnLevel(c, wx, wy + 1), La = mtnLevel(c, wx, wy - 1), Ll = mtnLevel(c, wx - 1, wy);
-        let i = 2 + (L0 % 2) + (c.nB.at(wx, wy) > 0.65 ? 1 : 0);
-        if (h < 0.08) i--; else if (h > 0.94) i++;
-        if (Lb < L0) i = 0; // step face below a terrace
-        else if (La < L0 || Ll < L0) i = 5; // lit lip
+        // lumpy rock relief, lit from the top-left
+        const nb2 = c.nB.at(wx, wy), na = c.nM.at(wx, wy);
+        let i = 3 + (na > 0.6 ? 1 : na < 0.38 ? -1 : 0) + (nb2 > 0.7 ? 1 : nb2 < 0.3 ? -1 : 0);
+        if (h < 0.07) i--; else if (h > 0.95) i++;
+        // sparse cracks: dark iso-line with a lit pixel above it
+        const q = c.nM2.at(wx, wy), qu = c.nM2.at(wx, wy - 1);
+        if (Math.abs(q - 0.5) < 0.028) i = 0;
+        else if (Math.abs(qu - 0.5) < 0.028 && q > qu) i = 6;
         v = MTN[clampI(i, MTN.length)];
-        if (Lb < L0 && h > 0.5) v = FACE[3];
-        if (c.nA.at(wx, wy) > 0.7 && h > 0.55 && i > 1 && i < 5) v = GRASS[1];
+        if (c.nA.at(wx, wy) > 0.7 && h > 0.6 && i > 1 && i < 5) v = h > 0.85 ? GRASS[2] : GRASS[1];
+        // side faces where the mass ends east / west
+        if (openE && px >= 13) v = px === 13 ? MTN[1] : FACE[2 + (h < 0.3 ? -1 : 0)];
+        if (openW && px <= 1) v = px === 1 ? MTN[6] : MTN[4];
+        // darken plateau near the cliff lip for depth
+        if (faceTop < 99 && py === faceTop - 1) v = MTN[5];
       }
       // rims
       if (openN && py === 0) v = OUTL;
-      else if (openN && py === 1 && py < faceTop) v = MTN[6];
+      else if (openN && py === 1) v = MTN[6];
       if (openW && px === 0) v = OUTL;
-      else if (openW && px === 1 && py < faceTop) v = MTN[5];
       if (openE && px === 15) v = OUTL;
-      else if (openE && px === 14 && py < faceTop) v = MTN[1];
       const i = (by + py) * W + bx + px;
       buf[i] = v;
-      eff[i] = py >= faceTop ? 255 : T.MOUNTAIN;
+      eff[i] = py >= faceTop || px >= 13 && openE || px <= 1 && openW ? 255 : T.MOUNTAIN;
     }
   }
 }
@@ -553,15 +568,15 @@ function paintFloor(k: TileCtx) {
     const h = hash(wx, wy, c.seed + 42);
     let i = 3 + (ph > 0.72 ? 1 : ph < 0.28 ? -1 : 0);
     const inRow = ((wy % 4) + 4) % 4;
-    if (inRow === 3) i = 0;
+    if (inRow === 3) i = 1;
     else if (inRow === 0) i++;
-    if ((((wx + joint) % 16) + 16) % 16 === 0) i = 0;
+    if ((((wx + joint) % 16) + 16) % 16 === 0) i = 1;
     if (h < 0.07) i--;
     // grain streaks
     if (inRow === 1 && hash(Math.floor(wx / 3), row, c.seed + 43) < 0.2) i--;
     let v = PLANK[clampI(i, PLANK.length)];
     // rotten / missing boards
-    if (ph < 0.06) v = inRow === 3 ? OUTL : mixN(PLANK[0], SHADE, 0.45);
+    if (ph < 0.035) v = inRow === 3 ? OUTL : mixN(PLANK[0], SHADE, 0.45);
     // dust & grime
     if (c.nB.at(wx, wy) > 0.74) v = mixN(v, col('#8a8070'), 0.25);
     v = landEdges(k, px, py, wx, wy, v, T.FLOOR);
@@ -607,6 +622,13 @@ function decorate(k: TileCtx) {
     }
   };
   const rx = (n: number, lo = 1, hi = 11) => lo + Math.floor(hT(n) * (hi - lo));
+  const boulder = (x: number, y: number, own: number) => {
+    const shape = [[1, 3], [0, 4], [0, 4], [1, 3]];
+    shape.forEach(([a, b], r) => { for (let xx = a; xx <= b; xx++) put(x + xx, y + r, r === 0 || xx === a ? ROCKG[6] : r === 3 || xx === b ? ROCKG[2] : ROCKG[4], own); });
+    for (let xx = 0; xx <= 4; xx++) put(x + xx, y + 4, mixN(ROCKG[1], SHADE, 0.35), own);
+    put(x - 1, y + 1, OUTL, own); put(x - 1, y + 2, OUTL, own); put(x + 5, y + 1, OUTL, own); put(x + 5, y + 2, OUTL, own);
+    for (let xx = 1; xx <= 3; xx++) put(x + xx, y - 1, OUTL, own);
+  };
   switch (t) {
     case T.GRASS: {
       const n = Math.floor(hT(1) * 3.2);
@@ -654,18 +676,14 @@ function decorate(k: TileCtx) {
       for (let i = 0; i < n; i++) pebble(rx(10 + i, 1, 13), rx(20 + i, 1, 13), hT(30 + i) < 0.4);
       if (hT(2) < 0.22) {
         // small boulder
-        const x = rx(3, 2, 10), y = rx(4, 3, 10);
-        const shape = [[1, 3], [0, 4], [0, 4], [1, 3]];
-        shape.forEach(([a, b], r) => { for (let xx = a; xx <= b; xx++) put(x + xx, y + r, r === 0 || xx === a ? ROCKG[6] : r === 3 || xx === b ? ROCKG[2] : ROCKG[4]); });
-        for (let xx = 0; xx <= 4; xx++) put(x + xx, y + 4, mixN(ROCKG[1], SHADE, 0.35));
-        put(x - 1, y + 1, OUTL); put(x - 1, y + 2, OUTL); put(x + 5, y + 1, OUTL); put(x + 5, y + 2, OUTL);
-        for (let xx = 1; xx <= 3; xx++) put(x + xx, y - 1, OUTL);
+        boulder(rx(3, 2, 10), rx(4, 3, 10), T.ROCK);
       }
       if (hT(5) < 0.25) tuft(rx(6, 1, 10), rx(7, 4, 15), GRASS[0], GRASS[3]);
       break;
     }
     case T.MOUNTAIN: {
-      if (hT(1) < 0.3) pebble(rx(2, 2, 12), rx(3, 2, 4), false, T.MOUNTAIN);
+      if (hT(1) < 0.35) pebble(rx(2, 2, 12), rx(3, 2, 12), false, T.MOUNTAIN);
+      if (hT(5) < 0.22) boulder(rx(6, 2, 10), rx(7, 2, 9), T.MOUNTAIN);
       break;
     }
     case T.ROAD: {

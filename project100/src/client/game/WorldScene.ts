@@ -157,7 +157,8 @@ export class WorldScene extends Phaser.Scene {
     else store.set({ selected: null, follow: false });
   }
 
-  focusOn(x: number, y: number) { this.cameras.main.pan(x * TILE, y * TILE, 450, 'Sine.easeInOut'); }
+  private focusTarget: { x: number; y: number; t: number } | null = null;
+  focusOn(x: number, y: number) { this.focusTarget = { x: x * TILE, y: y * TILE, t: 0 }; }
 
   // ------------------------------------------------------------------ main update
 
@@ -478,6 +479,13 @@ export class WorldScene extends Phaser.Scene {
 
   private updateCamera() {
     const s = store.get();
+    if (this.focusTarget) {
+      const cam = this.cameras.main;
+      const f = this.focusTarget;
+      const cx = cam.scrollX + cam.width / 2, cy = cam.scrollY + cam.height / 2;
+      cam.setScroll(cam.scrollX + (f.x - cx) * 0.2, cam.scrollY + (f.y - cy) * 0.2);
+      if (++f.t > 40 || Math.hypot(f.x - cx, f.y - cy) < 2) { cam.centerOn(f.x, f.y); this.focusTarget = null; }
+    }
     if (s.follow && s.selected) {
       const a = this.agentSprites.get(s.selected);
       if (a) {

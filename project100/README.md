@@ -4,7 +4,14 @@ A locally hosted, top-down 2D survival world in which up to 100 autonomous agent
 
 Nothing is scripted. The world supplies terrain, resources, needs, physical actions and social mechanics (proposals, agreements, groups, votes, recorded currency). Each agent's language model decides what to do with them. If a civilization emerges, the agents chose to build it.
 
-![Art preview](docs/art-preview.png)
+![A ruined town during an offline demo run](docs/screens/world-town.png)
+
+| | |
+|---|---|
+| ![Inspector](docs/screens/inspector.png) | ![Settlements and organisations](docs/screens/settlement.png) |
+| ![Experiment setup](docs/screens/setup.png) | ![Analytics](docs/screens/analytics.png) |
+
+*Screenshots are from the offline demo (mock + traditional AI), not language-model runs.*
 
 ---
 

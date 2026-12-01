@@ -182,7 +182,7 @@ const looks: Appearance[] = [
     labelled(sec, c ? scaled(c, 3, '#41553a') : document.createElement('span'), `held ${id}${c ? '' : ' (null)'}`);
   }
   for (const k of ['metal_locker', 'filing_cabinet', 'safe', 'wooden_crate', 'pallet', 'barrel', 'trash_bin', 'shelf', 'counter', 'desk', 'mystery']) {
-    for (const e of [false, true]) labelled(sec, onGround(art.drawContainer(k, e), 1, 1, 3, T.FLOOR), `${k}${e ? ' (empty)' : ''}`);
+    for (const e of [false, true]) labelled(sec, onGround(art.drawContainer(k, e), 2, 2, 3, T.FLOOR), `${k}${e ? ' (empty)' : ''}`);
   }
   for (let f = 0; f < 4; f++) labelled(sec, scaled(art.drawWaterGlint(f), 4, '#2f668f'), `glint ${f}`);
 }
