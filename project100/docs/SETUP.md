@@ -60,7 +60,7 @@ You'll create a free GitHub-linked account on **Render**, point it at this proje
 | **Branch** | `claude/lucid-brown-0yvt97` |
 | **Root Directory** | `project100` |
 | **Language / Runtime** | **Docker** (it may pick this by itself) |
-| **Instance Type** | the cheapest **paid** one. *Not* Free: free servers can't keep your saves. |
+| **Instance Type** | **Starter: $7/month (0.5 CPU, 512 MB)**. That's enough even for 100 agents. *Not* Free: free servers can't keep your saves. |
 
 ### 3. Add your password
 Scroll to **Environment Variables** and click **+ Add**:

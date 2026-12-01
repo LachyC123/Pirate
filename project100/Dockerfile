@@ -14,4 +14,5 @@ ENV NODE_ENV=production \
 VOLUME ["/data"]
 EXPOSE 8100
 # Set P100_PASSWORD in the host's environment settings (required in cloud mode).
-CMD ["node", "--disable-warning=ExperimentalWarning", "--import", "tsx", "src/server/main.ts"]
+# Keeps memory comfortably inside a 512 MB instance; raise it on bigger instances.
+CMD ["node", "--max-old-space-size=360", "--disable-warning=ExperimentalWarning", "--import", "tsx", "src/server/main.ts"]
