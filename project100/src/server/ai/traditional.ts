@@ -10,6 +10,7 @@ import type { Simulation } from '../sim/simulation';
 import type { Agent } from '../sim/types';
 import { Rng } from '../../shared/rng';
 import { bestWeapon, bestArmor, hasToolFor } from '../sim/gear';
+import { monumentRun, raidPlan, fortify, monumentAt, safeToSearch, turretResponse } from './ambition';
 
 /** The baseline answers a given person at most once every two hours, to avoid endless politeness loops. */
 const lastReply = new Map<string, number>();
@@ -17,6 +18,7 @@ const lastInvite = new Map<string, number>();
 const FOODS = ['stew', 'cooked_meat', 'bread', 'cooked_fish', 'canned_food', 'vegetables', 'berries', 'wheat'];
 
 export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad:${a.id}:${sim.tick}`)): Decision {
+  nowTick = sim.tick;
   const P = a.personality;
   const d = (action: Action, thought: string, stg: string, emotion = 'focused', then?: Action[]): Decision => ({
     thought, emotion, shortTermGoal: stg, longTermGoal: a.groupId ? 'Keep my group fed and safe' : 'Stay alive and secure food, water and shelter',
@@ -37,6 +39,8 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
     }
   }
   // 1. threats
+  const turret = turretResponse(sim, a, d);
+  if (turret) return turret;
   if (a.triggers.includes('attacked') && a.lastAttackedBy && sim.tick - a.lastAttackedTick < 20) {
     const att = visible(a.lastAttackedBy);
     if (att) {
@@ -118,7 +122,7 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
     if (animal && (a.equipped.weapon || animal.kind === 'rabbit')) return d({ type: 'hunt', target: animal.id }, `Hunt the ${animal.kind}.`, 'Hunt');
     if (knows(a, 'berries')) return d({ type: 'gather', resource: 'berries', quantity: 8 }, 'Gather berries.', 'Find food');
     if (knows(a, 'wheat')) return d({ type: 'gather', resource: 'wheat', quantity: 6 }, 'Gather wheat.', 'Find food');
-    const cont = Object.values(a.knownPlaces).find((p) => p.kind === 'container' && !p.name.includes('empty'));
+    const cont = Object.values(a.knownPlaces).find((p) => p.kind === 'container' && !p.name.includes('empty') && safeToSearch(sim, a, p.x, p.y));
     if (cont) return d({ type: 'search', target: cont.id }, 'Search the ruins for food.', 'Scavenge');
     if (Object.values(a.knownPlaces).some((p) => p.kind === 'water' || p.kind === 'sea')) return d({ type: 'fish', minutes: 90 }, 'Try fishing.', 'Catch fish');
     return d({ type: 'explore' }, 'Look for food.', 'Find food', 'hungry');
@@ -159,7 +163,7 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
   const owns = (type: string) => Object.values(a.knownStructures).some((s) => s.type === type && (s.owner === a.id || (s.group && s.group === a.groupId)));
   // keep the pack from clogging: stash bulky materials in my own storage
   if (sim.carryRoom(a) < 5) {
-    const keep: Record<string, number> = { wood: 10, stone: 8, metal: 12, metal_ore: 6, cloth: 6, leather: 6, sulfur_ore: 4 };
+    const keep: Record<string, number> = { wood: 10, stone: 8, metal: 12, metal_ore: 6, cloth: 6, leather: 6, sulfur_ore: 4, scrap: 30, hq_metal: 10 };
     const bulky = Object.entries(a.inventory).filter(([k, v]) => ITEMS[k]?.category === 'material' && v > (keep[k] ?? 0)).map(([k, v]) => ({ item: k, quantity: v - (keep[k] ?? 0) }));
     const mineS = Object.entries(a.knownStructures).map(([id]) => sim.world.structures.get(id)).filter((st) => st && STRUCTURES[st.type].storage && (st.ownerId === a.id || (st.groupId && st.groupId === a.groupId)) && Math.hypot(st.x - a.x, st.y - a.y) < 50);
     const chest = mineS.find((st) => st!.complete && itemWeight(st!.inventory) < STRUCTURES[st!.type].storage! - 8);
@@ -185,6 +189,13 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
     if (missing && ['wood', 'stone'].includes(missing[0]) && knows(a, missing[0])) return d({ type: 'gather', resource: missing[0], quantity: Math.min(12, missing[1] - (st.delivered[missing[0]] ?? 0)) }, `Need ${missing[0]} for my construction.`, 'Gather materials', 'determined', [{ type: 'contribute', target: site[0] }]);
     if (!missing) return d({ type: 'contribute', target: site[0] }, 'Continue construction.', 'Build');
   }
+  // longer-term drives once the basics are in place: monuments, defence, raids
+  const settled = owns('campfire') && (owns('tent') || owns('shelter') || owns('house'));
+  const built = (type: string) => Object.entries(a.knownStructures).some(([id, ks]) => ks.type === type && (ks.owner === a.id || (ks.group && ks.group === a.groupId)) && sim.world.structures.get(id)?.complete);
+  if (settled || monumentAt(sim, a.x, a.y)) {
+    const drive = monumentRun(sim, a, d, rng, owns) ?? fortify(sim, a, d) ?? raidPlan(sim, a, d, (t) => built(t) || (t === 'workshop' && (built('advanced_workshop') || built('engineering_bench'))), (r) => knows(a, r));
+    if (drive) return drive;
+  }
   const foodStock = FOODS.reduce((s, f) => s + (a.inventory[f] ?? 0), 0);
   if (foodStock < 6 && knows(a, 'berries')) return d({ type: 'gather', resource: 'berries', quantity: 10 }, 'Stock up on food.', 'Gather food');
   if ((a.inventory.wood ?? 0) < 8 && knows(a, 'wood')) return d({ type: 'gather', resource: 'wood', quantity: 10 }, 'Collect wood for building.', 'Gather wood');
@@ -204,7 +215,7 @@ export function traditionalDecide(sim: Simulation, a: Agent, rng = new Rng(`trad
     if (a.groupId && !sim.agentById.get(t)!.groupId && (rel?.trust ?? 0) >= 0 && !(invited !== undefined && sim.tick - invited < 1440)) { lastInvite.set(a.id + t, sim.tick); return d({ type: 'invite_to_group', target: t, message: 'Join us. We look after our own.' }, 'Recruit a new member.', 'Grow the group', 'hopeful'); }
     if (!rel || rel.familiarity < 10) return d({ type: 'talk', target: t, message: `Hello, I'm ${a.name}. How are you managing out here?` }, 'Introduce myself.', 'Meet people', 'curious');
   }
-  const cont = Object.values(a.knownPlaces).find((p) => p.kind === 'container' && !p.name.includes('empty') && Math.hypot(p.x - a.x, p.y - a.y) < 40);
+  const cont = Object.values(a.knownPlaces).find((p) => p.kind === 'container' && !p.name.includes('empty') && Math.hypot(p.x - a.x, p.y - a.y) < 40 && safeToSearch(sim, a, p.x, p.y));
   if (cont) return d({ type: 'search', target: cont.id }, 'Search for supplies.', 'Scavenge');
   if (rng.chance(0.3 + P.curiosity / 200)) return d({ type: 'explore' }, 'See what lies beyond.', 'Explore', 'curious');
   if (knows(a, 'wood') && (a.inventory.wood ?? 0) < 15) return d({ type: 'gather', resource: 'wood', quantity: 6 }, 'Keep busy collecting wood.', 'Gather wood');
@@ -252,8 +263,11 @@ function progression(sim: Simulation, a: Agent, d: Mk, owns: (type: string) => b
   if (has('hq_ore') && has('wood', 2)) return d({ type: 'craft', item: 'hq_metal', quantity: Math.min(inv.hq_ore, Math.floor(inv.wood / 2)) }, 'Refine the high-grade ore.', 'Smelt ore');
   const canMine = hasToolFor(a, 'metal_ore', 'pickaxe');
   const workshop = done('workshop') || done('advanced_workshop') || done('engineering_bench');
+  // count what is stashed in my own storage too, so I do not mine forever
+  const stores = Object.keys(a.knownStructures).map((id) => sim.world.structures.get(id)).filter((st) => st && st.complete && STRUCTURES[st.type].storage && (st.ownerId === a.id || (st.groupId && st.groupId === a.groupId)) && Math.hypot(st.x - a.x, st.y - a.y) < 50);
+  const stock = (k: string) => (inv[k] ?? 0) + stores.reduce((sum, st) => sum + (st!.inventory[k] ?? 0), 0);
   const metalGoal = workshop ? 12 : 4;
-  if (!has('metal', metalGoal) && canMine && knows(a, 'metal_ore') && !has('metal_ore', 8)) return d({ type: 'gather', resource: 'metal_ore', quantity: 8 - (inv.metal_ore ?? 0) }, 'Mine metal ore to smelt.', 'Mine ore', 'determined');
+  if (stock('metal') < metalGoal && canMine && knows(a, 'metal_ore') && !has('metal_ore', 8)) return d({ type: 'gather', resource: 'metal_ore', quantity: 8 - (inv.metal_ore ?? 0) }, 'Mine metal ore to smelt.', 'Mine ore', 'determined');
   if (!workshop) {
     if (!owns('workshop') && has('metal', 4) && has('wood', 6)) return d({ type: 'build', structure: 'workshop' }, 'A workshop to make metal goods.', 'Build a workshop');
     return null;
@@ -278,10 +292,41 @@ function progression(sim: Simulation, a: Agent, d: Mk, owns: (type: string) => b
     if (missing[0] === 'metal') continue; // keeps mining above
   }
   if (P.aggression > 55 && has('crossbow') && !has('arrows', 12) && has('wood') && has('stone')) return d({ type: 'craft', item: 'arrows', quantity: 3 }, 'Bolts for the crossbow.', 'Make ammunition');
+  // the next bench: guns and grenades need an advanced workshop (metal, high-grade metal from mountain ore)
+  const advanced = done('advanced_workshop') || done('engineering_bench');
+  if (!advanced) {
+    if (owns('advanced_workshop')) return null; // site placed; materials are delivered above
+    const need = STRUCTURES.advanced_workshop.materials;
+    // stored materials count: the building site fetches them from storage
+    const enough = (k: string) => stock(k) >= need[k];
+    // place the site once the rare parts are in hand; wood, stone and metal are then delivered in loads
+    if (has('hq_metal', need.hq_metal) && enough('metal')) return d({ type: 'build', structure: 'advanced_workshop' }, 'With an advanced workshop I can make guns and better armour.', 'Build an advanced workshop', 'ambitious');
+    if (!has('hq_metal', need.hq_metal) && has('hq_ore')) return null; // smelted above
+    if (!has('hq_metal', need.hq_metal) && hasToolFor(a, 'hq_ore', 'metal_pickaxe') && knows(a, 'hq_ore')) return d({ type: 'gather', resource: 'hq_ore', quantity: need.hq_metal - (inv.hq_metal ?? 0) }, 'High-grade ore from the mountains, for an advanced workshop.', 'Mine high-grade ore', 'determined');
+    if (!enough('metal') && canMine && knows(a, 'metal_ore') && !has('metal_ore', 12)) return d({ type: 'gather', resource: 'metal_ore', quantity: 12 }, 'Much more metal for an advanced workshop.', 'Mine ore', 'determined');
+    return null;
+  }
+  // guns: they need springs and pipes (recycled from scrap at monuments, or made from metal)
+  const gunWant: [string, string, () => boolean][] = [
+    ['revolver', 'A revolver: a real gun at last.', () => dmg(a.equipped.weapon) < dmg('revolver')],
+    ['hunting_rifle', 'A hunting rifle to hit from range.', () => dmg(a.equipped.weapon) < dmg('hunting_rifle') && P.aggression + P.courage > 90],
+    ['bullets', 'Rounds for my revolver.', () => a.equipped.weapon === 'revolver' && !has('bullets', 12)],
+    ['rifle_rounds', 'Rounds for my rifle.', () => a.equipped.weapon === 'hunting_rifle' && !has('rifle_rounds', 9)],
+  ];
+  for (const [item, why, need] of gunWant) {
+    if (!need() || (ITEMS[item].category !== 'ammo' && has(item))) continue;
+    const r = RECIPES[item];
+    if (Object.entries(r.inputs).every(([k, q]) => has(k, q))) return d({ type: 'craft', item }, why, 'Make better weapons', 'determined');
+    if (!has('pipes') && has('metal', 12)) return d({ type: 'craft', item: 'pipes' }, 'Pipes for a gun barrel.', 'Make gun parts');
+    if (r.inputs.gunpowder && !has('gunpowder', r.inputs.gunpowder) && has('charcoal', 3) && has('sulfur', 2)) return d({ type: 'craft', item: 'gunpowder', quantity: 2 }, 'Gunpowder for ammunition.', 'Make ammunition');
+  }
   return null;
 }
 
+/** Tick of the decision being made: places worked out long ago may have grown back. */
+let nowTick = 0;
 function knows(a: Agent, resource: string): boolean {
-  for (const kn of Object.values(a.knownNodes)) if (NODES[kn.k].resource === resource && kn.a >= 1) return true;
+  // same rule as the gather action: a source seen empty is worth another look after ten hours
+  for (const kn of Object.values(a.knownNodes)) if (NODES[kn.k].resource === resource && (kn.a >= 1 || nowTick - kn.seen >= 600)) return true;
   return false;
 }

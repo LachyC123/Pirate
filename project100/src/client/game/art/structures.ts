@@ -19,7 +19,7 @@ const EXTRA: Record<string, number> = {
   campfire: 8, tent: 6, shelter: 8, house: 14, storage_chest: 2, storehouse: 14, farm_plot: 0,
   workshop: 12, well: 14, fence: 4, wall: 8, gate: 8, watchtower: 34, medical_tent: 8,
   meeting_area: 2, grave: 6, banner: 18,
-  furnace: 14, advanced_workshop: 12, engineering_bench: 12, rain_collector: 10, spike_trap: 0, auto_turret: 8,
+  furnace: 14, advanced_workshop: 12, engineering_bench: 12, rain_collector: 10, spike_trap: 0, auto_turret: 8, recycler: 8,
 };
 
 // ------------------------------------------------------------------ helpers
@@ -973,6 +973,28 @@ function spikeTrap(s: Spr, W: number, H: number, o: StructureArtOptions) {
   }
 }
 
+/** Monument recycler: a yellow industrial machine with an intake hopper, output chute and status lights. */
+function recycler(s: Spr, W: number, H: number) {
+  void W;
+  const base = H - 1;
+  const Y: Ramp3 = { hi: '#f2d26a', base: '#d4a82e', sh: '#9c7a1e', deep: '#6a5214' };
+  const G = GUNMETAL;
+  // body
+  s.r(1, base - 15, 14, 16, Y.base);
+  s.hl(1, 14, base - 15, Y.hi); s.vl(1, base - 15, base, Y.hi); s.vl(14, base - 15, base, Y.sh); s.hl(1, 14, base, Y.deep);
+  // hazard stripes along the foot
+  for (let x = 2; x < 14; x++) { s.p(x, base - 2, (x >> 1) & 1 ? '#1e1a14' : Y.hi); s.p(x, base - 3, ((x + 1) >> 1) & 1 ? '#1e1a14' : Y.hi); }
+  // intake hopper on top
+  s.r(3, base - 21, 10, 6, G.base); s.hl(3, 12, base - 21, G.hi); s.hl(4, 11, base - 20, '#141518'); s.hl(4, 11, base - 19, '#2a2a2e'); s.vl(12, base - 21, base - 16, G.sh);
+  s.p(5, base - 20, '#8a6a4a'); s.p(8, base - 20, METAL.base); s.p(10, base - 20, RUST.base);
+  // output chute with a little pile of parts
+  s.r(3, base - 12, 6, 5, '#2a2a2e'); s.hl(3, 8, base - 12, G.sh); s.hl(4, 7, base - 8, METAL.hi); s.p(5, base - 9, RUST.base); s.p(6, base - 9, '#c8c8c8');
+  // control panel: green running light, red stop
+  s.r(10, base - 12, 3, 5, G.deep); s.p(11, base - 11, '#6aff7a'); s.p(11, base - 9, '#e8342a');
+  // drive wheel
+  s.ell(11.5, base - 5, 1.8, 1.8, G.base); s.p(11, base - 5, G.deep); s.p(12, base - 6, G.hi);
+}
+
 function autoTurret(s: Spr, W: number, H: number, o: StructureArtOptions) {
   const A = o.color ? accent(o.color) : null;
   const f = (o.frame ?? 0) & 3;
@@ -1058,7 +1080,7 @@ const PAINT: Record<string, (s: Spr, W: number, H: number, o: StructureArtOption
   campfire, tent, shelter, house, storage_chest: chest, storehouse, farm_plot: farmPlot, workshop, well,
   fence, wall, gate, watchtower, medical_tent: medicalTent, meeting_area: meetingArea, grave, banner,
   furnace, advanced_workshop: advancedWorkshop, engineering_bench: engineeringBench, rain_collector: rainCollector,
-  spike_trap: spikeTrap, auto_turret: autoTurret,
+  spike_trap: spikeTrap, auto_turret: autoTurret, recycler,
 };
 
 const NO_SHADOW = new Set(['farm_plot', 'meeting_area', 'campfire', 'grave', 'spike_trap']);

@@ -52,7 +52,7 @@ export function computeTerritory(sim: Simulation) {
 
 /** Clusters of completed structures become settlements; their name comes from banners or the owning group. */
 export function detectSettlements(sim: Simulation) {
-  const structs = [...sim.world.structures.values()].filter((s) => s.complete && !['fence', 'wall', 'gate', 'grave'].includes(s.type));
+  const structs = [...sim.world.structures.values()].filter((s) => s.complete && !s.monumentId && !['fence', 'wall', 'gate', 'grave'].includes(s.type));
   const used = new Set<string>();
   const found: { ids: string[]; x: number; y: number }[] = [];
   for (const s of structs) {

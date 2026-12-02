@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { ITEMS, RECIPES, STRUCTURES, NODES, type ItemDef, type Station } from '../src/shared/catalog';
 
 const TIER = ['T0 primitive', 'T1 salvage', 'T2 gunsmith', 'T3 military'];
-const ST: Record<Station, string> = { none: 'anywhere', campfire: 'campfire', furnace: 'furnace', workshop: 'workshop', advanced: 'advanced workshop', engineering: 'engineering bench' };
+const ST: Record<Station, string> = { none: 'anywhere', campfire: 'campfire', furnace: 'furnace', workshop: 'workshop', advanced: 'advanced workshop', engineering: 'engineering bench', recycler: 'recycler (monuments)' };
 const recipeFor = (id: string) => Object.entries(RECIPES).filter(([, r]) => r.output === id).map(([, r]) => `${r.qty > 1 ? `${r.qty}× ` : ''}${Object.entries(r.inputs).map(([k, q]) => `${q} ${k}`).join(' + ')} @ ${ST[r.station]}`).join('<br>') || 'found only';
 const stats = (i: ItemDef) => {
   const p: string[] = [];

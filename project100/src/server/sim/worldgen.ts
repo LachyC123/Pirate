@@ -1,7 +1,7 @@
 import { Noise2D, Rng, hashString } from '../../shared/rng';
 import { T, NODES, type NodeKind, type AnimalKind, ANIMALS } from '../../shared/catalog';
 import { PathFinder } from './pathfinding';
-import type { Animal, Container, Landmark, ResourceNode, Ruin } from './types';
+import type { Animal, Container, Landmark, Monument, MonumentKind, ResourceNode, Ruin } from './types';
 import { lootFor } from './loot';
 
 export interface GenResult {
@@ -16,7 +16,19 @@ export interface GenResult {
   landmarks: Landmark[];
   animals: Animal[];
   mainland: Uint8Array;
+  monuments: Monument[];
 }
+
+const MONUMENT_NAMES: Record<MonumentKind, string[]> = {
+  scrapyard: ['Rustwater Scrapyard', 'Breaker\'s Yard', 'Old Salvage Yard', 'Gravel Pit Junkyard'],
+  radio_station: ['Hilltop Radio Station', 'Relay Station Nine', 'The Signal House', 'Broadcast Ridge'],
+  military_outpost: ['Abandoned Army Outpost', 'Checkpoint Delta', 'Garrison Ruins', 'Red Gate Barracks'],
+};
+const MONUMENT_DESC: Record<MonumentKind, string> = {
+  scrapyard: 'A fenced scrapyard: scrap heaps, barrels and toolboxes that refill every few hours, and a working recycler that turns scrap into metal, high-grade metal, springs, gears, pipes and electronics. Unguarded.',
+  radio_station: 'A radio station: tech crates with electronics, batteries, lenses and gun parts that refill every few hours, and a recycler. One auto-turret guards the building and shoots anyone inside.',
+  military_outpost: 'An abandoned military outpost: crates of guns, ammunition, armour and explosives that refill every few hours. Guarded by auto-turrets that shoot anyone on sight: bring armour, or destroy them first.',
+};
 
 const TOWN_PREFIX = ['Ash', 'Brook', 'Cold', 'Dun', 'Elm', 'Fair', 'Glen', 'Hollow', 'Iron', 'Kings', 'Lark', 'Mill', 'North', 'Oak', 'Pine', 'Red', 'Stone', 'Thorn', 'Wil', 'Wren', 'Har', 'Bram', 'Cran', 'Fen'];
 const TOWN_SUFFIX = ['ford', 'field', 'wick', 'ton', 'by', 'stead', 'haven', 'moor', 'well', 'gate', 'ridge', 'mouth', 'bury', 'dale'];
@@ -24,7 +36,7 @@ const LAKE_NAMES = ['Mirror', 'Still', 'Heron', 'Silver', 'Glass', 'Reed', 'Will
 const FOREST_ADJ = ['Whispering', 'Old', 'Deep', 'Thorn', 'Shadow', 'Green', 'Tall', 'Mossy', 'Quiet', 'Black'];
 const PEAK_NAMES = ['Grey Peaks', 'Iron Crags', 'Broken Teeth', 'High Fells', 'Cold Spines', 'Ember Ridge'];
 
-export function generateWorld(seed: string, w: number, h: number, abundance: number, wildlife = true): GenResult {
+export function generateWorld(seed: string, w: number, h: number, abundance: number, wildlife = true, withMonuments = false): GenResult {
   const rng = new Rng('world:' + seed);
   const sh = hashString(seed);
   const elevN = new Noise2D(sh ^ 0x1111);
@@ -314,7 +326,7 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
         house: ['cupboard', 'wardrobe', 'crate'], hospital: ['medicine cabinet', 'supply locker', 'gurney'], warehouse: ['pallet', 'crate', 'shelf'],
         factory: ['tool locker', 'crate', 'workbench'], police: ['evidence locker', 'gun safe', 'desk'], farmstead: ['barrel', 'feed bin'], store: ['shelf', 'counter', 'stockroom crate'],
       };
-      containers.push({ id: `cont_${containers.length}`, kind: rng.pick(ckinds[kind]), x: cx, y: cy, ruinId: id, inventory: lootFor(kind, rng, abundance), searchedBy: [] });
+      containers.push({ id: `cont_${containers.length}`, kind: rng.pick(ckinds[kind]), x: cx, y: cy, ruinId: id, inventory: lootFor(kind, rng, abundance), searchedBy: [], loot: kind, refillMinutes: 2880 });
     }
     if (kind !== 'house' && kind !== 'farmstead') {
       landmarks.push({ id: 'lm_' + id, name: ruin.name, kind: kind === 'store' ? 'warehouse' : (kind as Landmark['kind']), x: door[0], y: door[1], desc: describeRuin(kind) });
@@ -426,6 +438,114 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
     }
   }
 
+  // ------------------------------------------------ monuments (worlds created with them switched on)
+  const monuments: Monument[] = [];
+  const monumentScrap: [number, number][] = [];
+  if (withMonuments) {
+    // a separate random stream, so worlds without monuments are generated exactly as before
+    const mrng = new Rng('monuments:' + seed);
+    const count = Math.min(8, Math.max(3, Math.round((w * h) / 6000)));
+    const order: MonumentKind[] = ['scrapyard', 'radio_station', 'military_outpost', 'scrapyard', 'radio_station', 'military_outpost', 'scrapyard', 'radio_station'];
+    const SIZES: Record<MonumentKind, [number, number][]> = { scrapyard: [[14, 11]], radio_station: [[12, 12]], military_outpost: [[16, 13], [14, 12], [13, 11]] };
+    const TIER: Record<MonumentKind, number> = { scrapyard: 1, radio_station: 2, military_outpost: 3 };
+    const okGround = (t: number) => t === T.GRASS || t === T.DIRT || t === T.FOREST || t === T.SAND || t === T.ROCK;
+    const fits = (x0: number, y0: number, mw: number, mh: number) => {
+      for (let y = y0 - 2; y < y0 + mh + 2; y++) for (let x = x0 - 2; x < x0 + mw + 2; x++) {
+        if (!inb(x, y) || x < 3 || y < 3 || x > w - 4 || y > h - 4) return false;
+        if (!okGround(terrain[idx(x, y)]) || reserved[idx(x, y)]) return false;
+      }
+      return true;
+    };
+    const townDist = (x: number, y: number) => towns.reduce((m, t) => Math.min(m, Math.hypot(t.x - x, t.y - y)), Infinity);
+    const usedNames = new Set<string>();
+    for (let k = 0; k < count; k++) {
+      const kind = order[k];
+      // sample spots; easy monuments sit a walk from towns, hard ones as far out as possible
+      let best: { x: number; y: number; score: number } | null = null;
+      let mw = 0, mh = 0;
+      for (const [sw, shh] of SIZES[kind]) {
+        if (best) break;
+        mw = sw; mh = shh;
+        for (let tries = 0; tries < 2400 && !(best && tries >= 900); tries++) {
+          // small maps are crowded: relax the spacing if nothing fits
+          const relax = tries < 900 ? 1 : tries < 1600 ? 0.75 : 0.5;
+          const x0 = mrng.int(3, w - mw - 4), y0 = mrng.int(3, h - mh - 4);
+          const cx = x0 + mw / 2, cy = y0 + mh / 2;
+          const td = townDist(cx, cy);
+          if (td < 20 * relax) continue;
+          if (monuments.some((m) => Math.hypot(m.cx - cx, m.cy - cy) < (Math.min(w, h) / 4.5) * relax)) continue;
+          if (!fits(x0, y0, mw, mh)) continue;
+          const score = TIER[kind] === 3 ? Math.min(td, 90) + mrng.next() * 10 : TIER[kind] === 1 ? -Math.abs(td - 32) + mrng.next() * 8 : -Math.abs(td - 45) + mrng.next() * 8;
+          if (!best || score > best.score) best = { x: x0, y: y0, score };
+        }
+      }
+      if (!best) continue;
+      const x0 = best.x, y0 = best.y;
+      const id = `mon_${monuments.length}`;
+      let name = '';
+      for (const n of mrng.shuffle([...MONUMENT_NAMES[kind]])) if (!usedNames.has(n)) { name = n; break; }
+      usedNames.add(name);
+      const set = (x: number, y: number, t: number) => { terrain[idx(x, y)] = t; reserved[idx(x, y)] = 2; };
+      // yard and perimeter wall
+      for (let y = y0; y < y0 + mh; y++) for (let x = x0; x < x0 + mw; x++) {
+        const edge = x === x0 || y === y0 || x === x0 + mw - 1 || y === y0 + mh - 1;
+        set(x, y, edge ? T.RUIN_WALL : kind === 'military_outpost' ? T.ROAD : T.DIRT);
+      }
+      for (let y = y0 - 1; y <= y0 + mh; y++) for (let x = x0 - 1; x <= x0 + mw; x++) if (inb(x, y) && !reserved[idx(x, y)]) { reserved[idx(x, y)] = 1; if (terrain[idx(x, y)] === T.FOREST) terrain[idx(x, y)] = T.DIRT; }
+      const gap = (x: number, y: number) => set(x, y, kind === 'military_outpost' ? T.ROAD : T.DIRT);
+      const midX = x0 + Math.floor(mw / 2), midY = y0 + Math.floor(mh / 2);
+      gap(midX - 1, y0 + mh - 1); gap(midX, y0 + mh - 1);
+      if (kind === 'scrapyard') { gap(x0, midY); gap(x0, midY - 1); gap(x0 + mw - 1, midY); gap(x0 + mw - 1, midY - 1); }
+      const building = (bx: number, by: number, bw: number, bh: number, doorX: number) => {
+        for (let y = by; y < by + bh; y++) for (let x = bx; x < bx + bw; x++) {
+          const edge = x === bx || y === by || x === bx + bw - 1 || y === by + bh - 1;
+          set(x, y, edge ? T.RUIN_WALL : T.FLOOR);
+        }
+        set(doorX, by + bh - 1, T.FLOOR);
+      };
+      const crates: [number, number, string, string][] = [];
+      let recycler: [number, number] | null = null;
+      const turrets: [number, number][] = [];
+      if (kind === 'scrapyard') {
+        building(x0 + 2, y0 + 2, 5, 4, x0 + 4);
+        crates.push([x0 + 3, y0 + 3, 'toolbox', 'toolbox'], [x0 + 5, y0 + 3, 'toolbox', 'toolbox'],
+          [x0 + 9, y0 + 2, 'barrel', 'barrel'], [x0 + 11, y0 + 2, 'barrel', 'barrel'], [x0 + 11, y0 + 8, 'barrel', 'barrel'], [x0 + 3, y0 + 8, 'barrel', 'barrel']);
+        recycler = [x0 + 8, y0 + 4];
+        const rc = recycler;
+        let heaps = 0;
+        for (let k2 = 0; k2 < 60 && heaps < 8; k2++) {
+          const sx = mrng.int(x0 + 1, x0 + mw - 2), sy = mrng.int(y0 + 1, y0 + mh - 2);
+          // keep the gates, the shed door and the walkway to the recycler clear
+          if (terrain[idx(sx, sy)] !== T.DIRT || Math.abs(sy - midY) < 2 || Math.abs(sx - midX) < 2 && sy > y0 + mh - 3 || (sx === x0 + 4 && sy <= y0 + 7)) continue;
+          if (crates.some((c) => Math.abs(c[0] - sx) + Math.abs(c[1] - sy) < 2) || Math.abs(sx - rc[0]) + Math.abs(sy - rc[1]) < 2) continue;
+          if (monumentScrap.some((p) => p[0] === sx && p[1] === sy)) continue;
+          monumentScrap.push([sx, sy]);
+          heaps++;
+        }
+      } else if (kind === 'radio_station') {
+        building(x0 + 3, y0 + 2, 6, 5, x0 + 5);
+        crates.push([x0 + 4, y0 + 3, 'tech', 'tech crate'], [x0 + 7, y0 + 3, 'tech', 'tech crate'], [x0 + 7, y0 + 5, 'toolbox', 'toolbox'],
+          [x0 + 2, y0 + 9, 'barrel', 'barrel'], [x0 + 9, y0 + 9, 'barrel', 'barrel']);
+        recycler = [x0 + 9, y0 + 7];
+        turrets.push([x0 + 6, y0 + 3]);
+      } else {
+        // barracks centred at the back; the layout scales with the compound's size
+        const bx = x0 + Math.floor((mw - 8) / 2), lowY = y0 + mh - 4;
+        building(bx, y0 + 2, 8, 5, bx + 3);
+        crates.push([bx + 1, y0 + 3, 'military', 'military crate'], [bx + 6, y0 + 3, 'military', 'military crate'], [bx + 6, y0 + 5, 'tech', 'tech crate'],
+          [x0 + mw - 2, y0 + 3, 'military', 'military crate'], [x0 + 2, lowY, 'tech', 'tech crate'], [x0 + mw - 3, lowY, 'barrel', 'barrel']);
+        turrets.push([x0 + 4, lowY], [x0 + mw - 5, lowY], [bx + 4, y0 + 3]);
+      }
+      const refill = { scrapyard: 360, radio_station: 480, military_outpost: 600 }[kind];
+      for (const [cx, cy, loot, label] of crates) {
+        containers.push({ id: `cont_${containers.length}`, kind: label, x: cx, y: cy, ruinId: id, inventory: lootFor(loot, mrng, abundance), searchedBy: [], loot, refillMinutes: refill + mrng.int(0, 120) });
+      }
+      const mon: Monument = { id, kind, name, tier: TIER[kind], x: x0, y: y0, w: mw, h: mh, cx: x0 + mw / 2, cy: y0 + mh / 2, recycler, turrets };
+      monuments.push(mon);
+      landmarks.push({ id: 'lm_' + id, name, kind: 'monument', x: Math.round(mon.cx), y: y0 + mh, desc: MONUMENT_DESC[kind] });
+    }
+  }
+
   // ------------------------------------------------ resource nodes
   const nodes: ResourceNode[] = [];
   const occupied = new Uint8Array(n);
@@ -457,24 +577,31 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
     } else if (t === T.GRASS) {
       if (rng.chance(0.03)) addNode('tree', x, y, 6, 0.6);
       else if (rng.chance(0.022 * food)) addNode('berry_bush', x, y, 6, 3);
-      else if (rng.chance(0.004)) addNode('rock', x, y, 8, 0);
+      else if (rng.chance(0.004)) addNode('rock', x, y, 8, 2);
       else if (rng.chance(0.012 * food) && nearTerrain(x, y, 3, (tt, ii) => fresh[ii] === 1)) addNode('herb', x, y, 3, 1);
     } else if (t === T.ROCK) {
       const nearM = nearTerrain(x, y, 3, (tt) => tt === T.MOUNTAIN);
       const r = rng.next();
-      if (nearM && r < 0.012 && nearTerrain(x, y, 2, (tt) => tt === T.MOUNTAIN)) addNode('hq_ore', x, y, 6, 0);
-      else if (nearM && r < 0.052) addNode('ore', x, y, 12, 0);
-      else if (nearM && r < 0.082) addNode('sulfur_ore', x, y, 10, 0);
-      else if (!nearM && r < 0.008) addNode('ore', x, y, 8, 0);
-      else if (!nearM && r < 0.014) addNode('sulfur_ore', x, y, 8, 0);
-      else if (rng.chance(0.09)) addNode('rock', x, y, 8, 0);
+      if (nearM && r < 0.012 && nearTerrain(x, y, 2, (tt) => tt === T.MOUNTAIN)) addNode('hq_ore', x, y, 6, 1);
+      else if (nearM && r < 0.052) addNode('ore', x, y, 12, 2);
+      else if (nearM && r < 0.082) addNode('sulfur_ore', x, y, 10, 2);
+      else if (!nearM && r < 0.008) addNode('ore', x, y, 8, 2);
+      else if (!nearM && r < 0.014) addNode('sulfur_ore', x, y, 8, 2);
+      else if (rng.chance(0.09)) addNode('rock', x, y, 8, 2);
       else if (rng.chance(0.02)) addNode('pine', x, y, 6, 0.5);
     } else if (t === T.DIRT) {
-      if (rng.chance(0.01)) addNode('rock', x, y, 8, 0);
+      if (rng.chance(0.01)) addNode('rock', x, y, 8, 2);
       else if (rng.chance(0.004 * food)) addNode('berry_bush', x, y, 4, 2);
     } else if (t === T.SAND) {
-      if (rng.chance(0.004)) addNode('rock', x, y, 6, 0);
+      if (rng.chance(0.004)) addNode('rock', x, y, 6, 2);
     }
+  }
+  // scrap heaps inside scrapyards grow back
+  for (const [x, y] of monumentScrap) {
+    const i = idx(x, y);
+    if (occupied[i]) continue;
+    occupied[i] = 1;
+    nodes.push({ id: nodes.length, kind: 'scrap_heap', x, y, amount: 6, max: 6, regen: 4 });
   }
   // scrap around factories
   for (const r of ruins) {
@@ -486,7 +613,7 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
       const t = terrain[i];
       if ((t === T.GRASS || t === T.DIRT || t === T.ROAD) && !occupied[i] && reserved[i] !== 2) {
         occupied[i] = 1;
-        nodes.push({ id: nodes.length, kind: 'scrap_heap', x, y, amount: 6, max: 6, regen: 0 });
+        nodes.push({ id: nodes.length, kind: 'scrap_heap', x, y, amount: 6, max: 6, regen: 1 });
       }
     }
   }
@@ -554,7 +681,7 @@ export function generateWorld(seed: string, w: number, h: number, abundance: num
   }
 
   void NODES;
-  return { w, h, terrain, fresh, region, regions, nodes, ruins, containers, landmarks, animals, mainland };
+  return { w, h, terrain, fresh, region, regions, nodes, ruins, containers, landmarks, animals, mainland, monuments };
 }
 
 function rankNormalise(a: Float32Array) {

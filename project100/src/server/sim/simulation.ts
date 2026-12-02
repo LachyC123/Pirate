@@ -84,7 +84,7 @@ export class Simulation {
   constructor(config: ExperimentConfig, restore?: SimulationSave) {
     this.config = config;
     const [w, h] = MAP_SIZES[config.mapSize];
-    const gen = generateWorld(config.seed, w, h, config.resourceAbundance, config.wildlife);
+    const gen = generateWorld(config.seed, w, h, config.resourceAbundance, config.wildlife, config.monuments ?? false);
     this.world = new World(gen);
     this.rng = new Rng('sim:' + config.seed);
     this.difficultyScale = config.difficulty === 'gentle' ? 0.7 : config.difficulty === 'harsh' ? 1.35 : 1;
@@ -97,6 +97,8 @@ export class Simulation {
       for (const a of this.agents) { this.agentById.set(a.id, a); this.world.updateAgentCell(a.id, a.x, a.y); }
       if (config.shrinkingZone) this.zone = { x: w / 2, y: h / 2, r: Math.hypot(w, h) / 2, startR: Math.hypot(w, h) / 2, finalR: 8, startTick: 0, endTick: 8 * MINUTES_PER_DAY };
       else if (config.endgame) this.zone = this.planEndgameZone();
+      this.monumentFixtures(true);
+      this.spreadRumours();
       // Everyone begins knowing only where they stand.
       for (const a of this.agents) this.perceive(a, true);
     }
@@ -372,6 +374,8 @@ export class Simulation {
     socialUpkeep(this);
     if (this.tick % 5 === 0) groupUpkeep(this);
     this.structureUpkeep();
+    if (this.tick % 30 === 0) this.lootUpkeep();
+    if (this.tick % 60 === 30) this.monumentFixtures(false);
     this.updateExplosions();
     this.updateZones();
     if (this.config.supplyDrops !== 'off') this.updateSupplyDrops();
@@ -979,10 +983,14 @@ export class Simulation {
     const ammo = ammoOptions(fake, 'rifle_rounds')[0] ?? ammoOptions(fake, 'bullets')[0] ?? null;
     if (!ammo) return;
     const cx = s.x + 0.5, cy = s.y + 0.5;
+    // monument guards only defend their own compound, and fire more slowly than a player's turret
+    const mon = s.monumentId ? this.world.monuments.find((m) => m.id === s.monumentId) : undefined;
+    if (mon && this.tick % 4 !== 0) return;
     let target: Agent | null = null, bd = 8.5;
     for (const id of this.world.agentsNear(cx, cy, 9)) {
       const a = this.agentById.get(id)!;
       if (!a.alive || this.isFriendlyTo(a, s)) continue;
+      if (mon && !(a.x >= mon.x && a.x < mon.x + mon.w && a.y >= mon.y && a.y < mon.y + mon.h)) continue;
       const d = Math.hypot(a.x - cx, a.y - cy);
       if (d >= bd || !this.canSee({ ...target0(cx, cy), inventory: {} } as any, a, 9) || this.world.obstruction(cx + (a.x - cx) / (d || 1) * 0.75, cy + (a.y - cy) / (d || 1) * 0.75, a.x, a.y) >= 1) continue;
       bd = d; target = a;
@@ -1013,6 +1021,70 @@ export class Simulation {
     if (this.canPassGate(a, s)) return true;
     const o = s.ownerId ? this.agentById.get(s.ownerId) : undefined;
     return !!(o && o.groupId && o.groupId === a.groupId);
+  }
+
+  // ======================================================== monuments and loot
+
+  /** Recyclers and guard turrets at monuments: placed at the start, rebuilt and re-armed while the world runs. */
+  private monumentFixtures(initial: boolean) {
+    for (const m of this.world.monuments) {
+      const want: [string, number, number][] = [...(m.recycler ? [['recycler', ...m.recycler] as [string, number, number]] : []), ...m.turrets.map(([x, y]) => ['auto_turret', x, y] as [string, number, number])];
+      for (const [type, x, y] of want) {
+        const here = [...this.world.structures.values()].find((s) => s.monumentId === m.id && s.x === x && s.y === y);
+        if (here) {
+          // re-arm guard turrets every six hours
+          if (type === 'auto_turret' && this.tick % 360 === 30 && (here.inventory.rifle_rounds ?? 0) < 40) { here.inventory.rifle_rounds = 60; this.dirty.structures = true; }
+          continue;
+        }
+        // destroyed: the turrets come back online after the monument's crates have had time to refill
+        if (!initial) {
+          const lost = (m as any).lostAt?.[`${x},${y}`] as number | undefined;
+          if (lost === undefined) { ((m as any).lostAt ??= {})[`${x},${y}`] = this.tick; continue; }
+          if (this.tick - lost < 720 || this.world.agentsNear(x + 0.5, y + 0.5, 1.5).length) continue;
+          delete (m as any).lostAt[`${x},${y}`];
+        }
+        const def = STRUCTURES[type];
+        const s: Structure = {
+          id: this.newId('mon'), type, x, y, w: 1, h: 1, ownerId: null, groupId: null, complete: true, labor: def.labor, delivered: {},
+          hp: def.hp, maxHp: def.hp, inventory: type === 'auto_turret' ? { rifle_rounds: 60 } : {}, label: m.name, createdTick: this.tick, completedTick: this.tick,
+          contributors: {}, monumentId: m.id,
+        };
+        this.world.addStructure(s);
+        this.dirty.structures = true;
+        if (!initial && type === 'auto_turret') this.emit({ type: 'monument', text: `The guard turrets at ${m.name} came back online.`, importance: 3, actors: [], x, y, radius: 10, wtext: 'A guard turret whirred back to life.' });
+      }
+    }
+  }
+
+  /** Everyone starts having heard of a couple of monuments: the rumours that pull people out exploring. */
+  private spreadRumours() {
+    const mons = this.world.monuments;
+    if (!mons.length) return;
+    for (const a of this.agents) {
+      const near = [...mons].sort((p, q) => Math.hypot(p.cx - a.x, p.cy - a.y) - Math.hypot(q.cx - a.x, q.cy - a.y));
+      const heard = new Set([near[0], mons[a.index % mons.length]]);
+      for (const m of heard) {
+        const lm = this.world.landmarks.find((l) => l.id === 'lm_' + m.id);
+        if (lm && !a.knownPlaces[lm.id]) a.knownPlaces[lm.id] = { id: lm.id, name: lm.name, kind: 'monument', x: lm.x, y: lm.y, source: 'rumour', tick: 0, note: lm.desc };
+      }
+    }
+  }
+
+  /** Emptied containers refill after a while: monument crates within hours, town ruins over days. */
+  private lootUpkeep() {
+    for (const c of this.world.containers) {
+      if (!c.refillMinutes) continue;
+      if (Object.keys(c.inventory).length) { if (c.emptiedTick != null) c.emptiedTick = null; continue; }
+      if (c.emptiedTick == null) { c.emptiedTick = this.tick; continue; }
+      if (this.tick - c.emptiedTick < c.refillMinutes) continue;
+      if (this.world.agentsNear(c.x + 0.5, c.y + 0.5, 4).length) continue; // nothing appears in front of anyone
+      const town = !c.ruinId.startsWith('mon_');
+      c.inventory = lootFor(c.loot ?? this.world.ruins.find((r) => r.id === c.ruinId)?.kind ?? 'house', this.rng, this.config.resourceAbundance * (town ? 0.6 : 1));
+      if (!Object.keys(c.inventory).length) c.inventory = town ? { cloth: 1 } : { scrap: 3 };
+      c.searchedBy = [];
+      c.emptiedTick = null;
+      this.dirty.containers = true;
+    }
   }
 
   private structureUpkeep() {
@@ -1113,7 +1185,7 @@ export class Simulation {
       groups: [...this.groups.values()], proposals: [...this.proposals.values()], conversations: [...this.conversations.values()].filter((c) => c.active || this.tick - c.lastTick < 1440),
       agreements: [...this.agreements.values()], settlements: [...this.settlements.values()],
       nodes: this.world.nodes.map((n) => [n.id, Math.round(n.amount * 100) / 100, n.max]),
-      containers: this.world.containers.map((c) => ({ id: c.id, inventory: c.inventory, searchedBy: c.searchedBy })),
+      containers: this.world.containers.map((c) => ({ id: c.id, inventory: c.inventory, searchedBy: c.searchedBy, emptiedTick: c.emptiedTick ?? null })),
       structures: [...this.world.structures.values()], corpses: [...this.world.corpses.values()], ground: [...this.world.ground.values()],
       animals: this.world.animals,
     };
@@ -1134,7 +1206,7 @@ export class Simulation {
     for (const st of s.settlements) this.settlements.set(st.id, st);
     for (const [id, amount, max] of s.nodes) { const n = this.world.nodes[id]; if (n) { n.amount = amount; n.max = max; } }
     const cmap = new Map(s.containers.map((c) => [c.id, c]));
-    for (const c of this.world.containers) { const sc = cmap.get(c.id); if (sc) { c.inventory = sc.inventory; c.searchedBy = sc.searchedBy; } }
+    for (const c of this.world.containers) { const sc = cmap.get(c.id); if (sc) { c.inventory = sc.inventory; c.searchedBy = sc.searchedBy; c.emptiedTick = sc.emptiedTick ?? null; } }
     for (const st of s.structures) this.world.structures.set(st.id, st);
     for (const c of s.corpses) this.world.corpses.set(c.id, c);
     for (const g of s.ground) this.world.ground.set(g.id, g);
@@ -1152,7 +1224,7 @@ export interface SimulationSave {
   explosions?: Simulation['explosions']; zones?: Simulation['zones']; nextDropTick?: number; dropCount?: number; lastSeasonIndex?: number; drops?: any[];
   agents: any[]; groups: Group[]; proposals: Proposal[]; conversations: Conversation[]; agreements: Agreement[]; settlements: Settlement[];
   nodes: [number, number, number][];
-  containers: { id: string; inventory: Record<string, number>; searchedBy: string[] }[];
+  containers: { id: string; inventory: Record<string, number>; searchedBy: string[]; emptiedTick?: number | null }[];
   structures: any[]; corpses: any[]; ground: any[]; animals: any[];
 }
 

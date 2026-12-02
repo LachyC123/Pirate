@@ -1,6 +1,6 @@
 import { T, TERRAIN_COST, STRUCTURES, NODES, isWaterTile, isBuildableTile } from '../../shared/catalog';
 import type { GenResult } from './worldgen';
-import type { Animal, Container, Corpse, GroundItem, Landmark, ResourceNode, Ruin, Structure } from './types';
+import type { Animal, Container, Corpse, GroundItem, Landmark, Monument, ResourceNode, Ruin, Structure } from './types';
 import { PathFinder } from './pathfinding';
 
 /**
@@ -16,6 +16,7 @@ export class World {
   regions: GenResult['regions'];
   landmarks: Landmark[];
   ruins: Ruin[];
+  monuments: Monument[];
   nodes: ResourceNode[];
   containers: Container[];
   structures = new Map<string, Structure>();
@@ -35,7 +36,7 @@ export class World {
   constructor(g: GenResult) {
     this.w = g.w; this.h = g.h;
     this.terrain = g.terrain; this.fresh = g.fresh; this.region = g.region; this.mainland = g.mainland;
-    this.regions = g.regions; this.landmarks = g.landmarks; this.ruins = g.ruins;
+    this.regions = g.regions; this.landmarks = g.landmarks; this.ruins = g.ruins; this.monuments = g.monuments ?? [];
     this.nodes = g.nodes; this.containers = g.containers; this.animals = g.animals;
     const n = this.w * this.h;
     this.blocked = new Uint8Array(n);

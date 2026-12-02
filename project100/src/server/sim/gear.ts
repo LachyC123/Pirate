@@ -9,18 +9,19 @@ export const STATION_TYPES: Record<Station, string[]> = {
   workshop: ['workshop', 'advanced_workshop', 'engineering_bench'],
   advanced: ['advanced_workshop', 'engineering_bench'],
   engineering: ['engineering_bench'],
+  recycler: ['recycler'],
 };
 const BENCH_RANK: Record<string, number> = { workshop: 1, advanced_workshop: 2, engineering_bench: 3 };
 
 export function stationSatisfied(s: Structure, station: Station): boolean {
   if (station === 'none') return true;
-  if (station === 'campfire' || station === 'furnace') return s.type === station;
+  if (station === 'campfire' || station === 'furnace' || station === 'recycler') return s.type === station;
   return (BENCH_RANK[s.type] ?? 0) >= STATION_RANK[station];
 }
 
 export const STATION_LABEL: Record<Station, string> = {
   none: 'no station', campfire: 'lit campfire', furnace: 'furnace', workshop: 'workshop (or better workbench)',
-  advanced: 'advanced workshop (or engineering bench)', engineering: 'engineering bench',
+  advanced: 'advanced workshop (or engineering bench)', engineering: 'engineering bench', recycler: 'recycler (found at scrapyards and radio stations)',
 };
 
 /** Combined damage reduction from body and head armour (multiplicative). */

@@ -65,6 +65,15 @@
 - Kill feed for deaths, fights, raids, explosions, thefts, drops and politics; auto-director camera that cuts to the most interesting action.
 - Wasteland (Rust-like) preset. Nobody is told which play style to choose.
 
+**Monuments and progression (new worlds; on by default, switch off in setup)**
+- Walled monuments placed away from towns: scrapyards (scrap heaps, barrels, toolboxes, a recycler; unguarded), radio stations (tech crates, a recycler, one guard turret inside the building) and military outposts (guns, ammunition, armour and explosives; three guard turrets). Small maps get three, medium five, large eight. Names show on the map with the "Settlements & places" layer.
+- Monument crates refill 6–12 hours after being emptied; town ruins refill after about two days. Rock, ore and scrap heaps slowly grow back.
+- Recyclers turn scrap into metal, high-grade metal, springs, gears, pipes, sheet metal and electronics, so monuments are the main route to the advanced workshop, guns and the engineering bench.
+- Guard turrets only fire at people inside their compound, fire more slowly than a built turret, can be destroyed, and come back online about half a day later.
+- Everyone starts having heard rumours of the nearest monument and one other.
+- The traditional AI now: makes trips to monuments when it needs parts (dropping off bulky materials at home first), loots crates and recycles scrap, avoids guarded compounds until it has armour and a real weapon, shoots back at turrets or retreats, builds toward the advanced workshop and guns, reinforces the storage holding its things, and, if aggressive or at war, builds up satchel charges and raids other people's stores (blowing a gate or wall first if one is in the way, then picking up the spilled loot). Raids are announced in the event feed when they set out.
+- Worlds created before monuments existed keep their exact map; they still get refilling ruins, regrowing ore and the new AI behaviour.
+
 **Endgame (optional)**
 - Any preset can get a finale: normal play for N days, then a closing safe zone announced a day in advance, shown on the map with a countdown in the top bar, until one person or one group is left. Agents are told where it is and whether they are inside; nobody is told how to play it.
 

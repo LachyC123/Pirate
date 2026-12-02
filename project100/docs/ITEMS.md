@@ -239,7 +239,7 @@ Mechanics: body armour, head armour and a carried shield combine multiplicativel
 |---|---|---|---|
 | Wood `wood` |  |  | found only |
 | Stone `stone` |  |  | found only |
-| Metal `metal` |  |  | 2× 2 metal_ore + 1 wood @ furnace<br>2 scrap @ workshop |
+| Metal `metal` |  |  | 2× 2 metal_ore + 1 wood @ furnace<br>2 scrap @ workshop<br>3× 3 scrap @ recycler (monuments) |
 | Scrap `scrap` |  |  | found only |
 | Cloth `cloth` |  |  | 1 leather @ workshop |
 | Leather `leather` |  |  | found only |
@@ -249,21 +249,21 @@ Mechanics: body armour, head armour and a carried shield combine multiplicativel
 | High-grade ore `hq_ore` |  |  | found only |
 | Sulfur `sulfur` |  |  | 2× 2 sulfur_ore + 1 wood @ furnace |
 | Charcoal `charcoal` |  |  | 2× 3 wood @ furnace |
-| High-grade metal `hq_metal` |  |  | 1 hq_ore + 2 wood @ furnace |
+| High-grade metal `hq_metal` |  |  | 1 hq_ore + 2 wood @ furnace<br>5 scrap @ recycler (monuments) |
 | Bone `bone` |  |  | found only |
 | Animal fat `animal_fat` |  |  | found only |
 | Low-grade fuel `low_grade_fuel` |  |  | 4× 3 animal_fat + 1 cloth @ campfire |
 | Gunpowder `gunpowder` |  |  | 2× 3 charcoal + 2 sulfur @ workshop |
 | Explosive compound `explosive_compound` |  |  | 5 gunpowder + 3 sulfur + 2 low_grade_fuel @ advanced workshop |
-| Gears `gears` |  |  | 6 metal + 4 scrap @ advanced workshop |
-| Springs `springs` |  |  | 4 metal + 1 hq_metal @ advanced workshop |
-| Metal pipes `pipes` |  |  | 6 metal @ workshop |
+| Gears `gears` |  |  | 6 metal + 4 scrap @ advanced workshop<br>6 scrap @ recycler (monuments) |
+| Springs `springs` |  |  | 4 metal + 1 hq_metal @ advanced workshop<br>6 scrap @ recycler (monuments) |
+| Metal pipes `pipes` |  |  | 6 metal @ workshop<br>5 scrap @ recycler (monuments) |
 | Gun frame `gun_frame` |  |  | 3 hq_metal + 10 metal + 1 springs @ engineering bench |
-| Electronics `electronics` |  |  | found only |
+| Electronics `electronics` |  |  | 15 scrap @ recycler (monuments) |
 | Rope `rope` |  |  | 2 cloth @ anywhere |
 | Tarp `tarp` |  |  | 4 cloth + 1 animal_fat @ campfire |
 | Pine resin `resin` |  |  | found only |
-| Sheet metal `sheet_metal` |  |  | 4 metal @ workshop |
+| Sheet metal `sheet_metal` |  |  | 4 metal @ workshop<br>4 scrap @ recycler (monuments) |
 | Metal blade `metal_blade` |  |  | 3 metal @ workshop |
 | Rifle barrel `rifle_barrel` |  |  | 2 hq_metal + 4 metal @ advanced workshop |
 | Glass lens `lens` |  |  | found only |
@@ -308,9 +308,10 @@ Mechanics: body armour, head armour and a carried shield combine multiplicativel
 | Meeting circle `meeting_area` | 3×3 | 8 wood, 6 stone | A place to gather. Speech here carries to everyone in the circle. |
 | Grave `grave` | 1×1 | 2 stone | A marked grave or memorial with an inscription. |
 | Furnace `furnace` | 1×2 | 20 stone, 10 wood | Smelts ore into metal, sulfur and high-grade metal, and wood into charcoal. |
-| Advanced workshop `advanced_workshop` | 3×2 | 25 metal, 4 hq_metal, 20 wood, 10 stone | Tier 2 workbench: guns, grenades, plate armour, components. Also does everything a workshop does. |
+| Advanced workshop `advanced_workshop` | 3×2 | 20 metal, 4 hq_metal, 20 wood, 10 stone | Tier 2 workbench: guns, grenades, plate armour, components. Also does everything a workshop does. |
 | Engineering bench `engineering_bench` | 3×2 | 12 hq_metal, 30 metal, 4 gears, 1 electronics | Tier 3 workbench: military weapons, rockets, demolition charges, power tools. Does everything lower benches do. |
 | Rain collector `rain_collector` | 1×1 | 10 wood, 4 cloth | Fills with drinkable water over time (more in rain); take "water" from it or drink beside it. |
 | Spike trap `spike_trap` | 1×1 | 6 wood | Hidden spikes: anyone outside your group who steps on it is badly hurt. Breaks after triggering. |
 | Auto-turret `auto_turret` | 1×1 | 10 hq_metal, 20 metal, 2 electronics, 2 gears | Shoots anyone within 8 tiles who is not you, your group or an ally. Load it with rifle rounds or pistol rounds using "store". |
+| Recycler `recycler` | 1×1 |  | An old machine at monuments that turns scrap into metal, high-grade metal, springs, gears, pipes, sheet metal and electronics (craft them while standing next to it). |
 | Banner `banner` | 1×1 | 2 wood, 1 cloth | Marks a claim. Carries a label. Counts strongly toward territory. |

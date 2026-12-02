@@ -407,10 +407,44 @@ function furniture(s: Spr, empty: boolean, kind: string) {
   if (!empty) { s.r(3, 3, 3, 2, '#e8e0cc'); s.p(3, 3, '#ffffff'); s.r(10, 3, 2, 2, '#7a4a2a'); s.p(11, 2, METAL.base); }
 }
 
+function toolbox(s: Spr, empty: boolean) {
+  const R: Ramp3 = { hi: '#e86a5a', base: '#c03a2e', sh: '#8a2a20', deep: '#5a1a14' };
+  s.r(2, 8, 12, 7, R.base); s.hl(2, 13, 8, R.hi); s.vl(2, 8, 14, R.hi); s.vl(13, 8, 14, R.sh); s.hl(2, 13, 15, R.deep);
+  s.hl(3, 12, 11, R.sh); s.r(7, 11, 2, 1, METAL.hi);
+  if (empty) { s.r(3, 6, 10, 2, '#1e1a18'); s.line(3, 6, 12, 2, R.hi); s.line(3, 7, 12, 3, R.sh); return; }
+  s.r(2, 6, 12, 2, R.hi); s.hl(2, 13, 6, lt(R.hi, 0.2));
+  s.hl(5, 10, 3, METAL.base); s.vl(5, 3, 5, METAL.base); s.vl(10, 3, 5, METAL.sh); // handle
+}
+
+function techCrate(s: Spr, empty: boolean) {
+  const M: Ramp3 = { hi: '#b4c4d0', base: '#7c8e9c', sh: '#566672', deep: '#3a4650' };
+  s.r(1, 5, 14, 10, M.base); s.hl(1, 14, 5, M.hi); s.vl(1, 5, 15, M.hi); s.vl(14, 5, 15, M.sh); s.hl(1, 14, 15, M.deep);
+  s.hl(2, 13, 9, M.sh); s.r(2, 3, 12, 2, empty ? '#1a1e22' : M.hi);
+  if (empty) { s.line(13, 1, 15, 6, M.hi); return; }
+  // glowing panel and vents
+  s.r(3, 11, 4, 2, '#1a2a3a'); s.hl(3, 6, 11, '#5ac8ff'); s.p(4, 12, '#2a7ab0');
+  for (const x of [9, 11]) s.vl(x, 11, 13, M.deep);
+  s.p(12, 7, '#6aff7a');
+}
+
+function militaryCrate(s: Spr, empty: boolean) {
+  const O: Ramp3 = { hi: '#8e9862', base: '#666e42', sh: '#4a5030', deep: '#2f341d' };
+  s.r(1, 6, 14, 9, O.base); s.hl(1, 14, 6, O.hi); s.vl(1, 6, 15, O.hi); s.vl(14, 6, 15, O.sh); s.hl(1, 14, 15, O.deep);
+  // stencil band and latches
+  s.hl(2, 13, 10, '#d8cc8a'); s.hl(2, 13, 11, O.sh);
+  s.p(3, 8, '#d8cc8a'); s.p(4, 8, '#d8cc8a'); s.p(11, 8, '#d8cc8a');
+  s.r(4, 12, 1, 2, METAL.base); s.r(11, 12, 1, 2, METAL.base);
+  if (empty) { s.r(2, 4, 12, 2, '#1a1c12'); s.line(2, 4, 13, 1, O.hi); return; }
+  s.r(1, 4, 14, 2, O.hi); s.hl(1, 14, 4, lt(O.hi, 0.2));
+}
+
 export function drawContainer(kind: string, empty: boolean): HTMLCanvasElement {
   const k = (kind || '').toLowerCase();
   const s = new Spr(16, 16);
-  if (/locker|cabinet|safe|fridge|vault/.test(k)) metalCabinet(s, empty, k.includes('safe') || k.includes('vault'));
+  if (k.includes('toolbox')) toolbox(s, empty);
+  else if (k.includes('tech')) techCrate(s, empty);
+  else if (/military|ammo/.test(k)) militaryCrate(s, empty);
+  else if (/locker|cabinet|safe|fridge|vault/.test(k)) metalCabinet(s, empty, k.includes('safe') || k.includes('vault'));
   else if (/barrel|bin|drum|can\b/.test(k)) barrel(s, empty, k.includes('bin') || k.includes('drum'));
   else if (/shelf|counter|desk|bench|table|dresser/.test(k)) furniture(s, empty, k);
   else crate(s, empty);

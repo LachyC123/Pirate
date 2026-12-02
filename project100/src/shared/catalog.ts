@@ -142,7 +142,7 @@ export const ITEMS: Record<string, ItemDef> = Object.fromEntries([
   I({ id: 'wood', name: 'Wood', category: 'material', weight: 1, value: 1, desc: 'Logs and branches.' }),
   I({ id: 'stone', name: 'Stone', category: 'material', weight: 1.5, value: 1, desc: 'Building stone.' }),
   I({ id: 'metal', name: 'Metal', category: 'material', weight: 1.5, value: 5, desc: 'Smelted ore or salvaged scrap.' }),
-  I({ id: 'scrap', name: 'Scrap', category: 'material', weight: 1, value: 2, desc: 'Salvage. A workshop turns it into metal.' }),
+  I({ id: 'scrap', name: 'Scrap', category: 'material', weight: 1, value: 2, desc: 'Salvage. Recyclers at monuments turn it into metal, high-grade metal and components; a workshop turns it into metal.' }),
   I({ id: 'cloth', name: 'Cloth', category: 'material', weight: 0.3, value: 2, desc: 'Fabric for bandages, tents and clothing.' }),
   I({ id: 'leather', name: 'Leather', category: 'material', weight: 0.6, value: 3, desc: 'Hide from hunted animals.' }),
   I({ id: 'herbs', name: 'Medicinal herbs', category: 'medical', weight: 0.1, value: 2, heal: 2, desc: 'Can be prepared into medicine.' }),
@@ -380,10 +380,10 @@ export function seasonAt(tick: number, lengthDays: number): { season: Season; da
   return { season: SEASONS[idx % 4], dayOfSeason: (day % lengthDays) + 1, daysLeft: lengthDays - (day % lengthDays), index: idx };
 }
 
-export type Station = 'none' | 'campfire' | 'furnace' | 'workshop' | 'advanced' | 'engineering';
+export type Station = 'none' | 'campfire' | 'furnace' | 'workshop' | 'advanced' | 'engineering' | 'recycler';
 /** Higher workbenches can also make everything lower benches can. */
-export const STATION_RANK: Record<Station, number> = { none: 0, campfire: 0, furnace: 0, workshop: 1, advanced: 2, engineering: 3 };
-export const STATION_STRUCTURE: Record<Station, string | null> = { none: null, campfire: 'campfire', furnace: 'furnace', workshop: 'workshop', advanced: 'advanced_workshop', engineering: 'engineering_bench' };
+export const STATION_RANK: Record<Station, number> = { none: 0, campfire: 0, furnace: 0, workshop: 1, advanced: 2, engineering: 3, recycler: 0 };
+export const STATION_STRUCTURE: Record<Station, string | null> = { none: null, campfire: 'campfire', furnace: 'furnace', workshop: 'workshop', advanced: 'advanced_workshop', engineering: 'engineering_bench', recycler: 'recycler' };
 
 export interface Recipe {
   output: string;
@@ -580,6 +580,14 @@ export const RECIPES: Record<string, Recipe> = {
   antibiotics: R('antibiotics', 1, { medicine: 3, sulfur: 1 }, 'advanced', 30, 'medicine'),
   adrenaline_shot: R('adrenaline_shot', 1, { syringe: 1, medicine: 2, battery: 1 }, 'engineering', 30, 'medicine'),
   blood_bag: R('blood_bag', 1, { medicine: 3, tarp: 1, syringe: 1 }, 'engineering', 40, 'medicine'),
+  // recycling at monuments: scrap becomes the components better gear needs
+  recycle_metal: R('metal', 3, { scrap: 3 }, 'recycler', 4),
+  recycle_springs: R('springs', 1, { scrap: 6 }, 'recycler', 6),
+  recycle_gears: R('gears', 1, { scrap: 6 }, 'recycler', 6),
+  recycle_pipes: R('pipes', 1, { scrap: 5 }, 'recycler', 5),
+  recycle_sheet_metal: R('sheet_metal', 1, { scrap: 4 }, 'recycler', 4),
+  recycle_electronics: R('electronics', 1, { scrap: 15 }, 'recycler', 10),
+  recycle_hq_metal: R('hq_metal', 1, { scrap: 5 }, 'recycler', 8),
 };
 
 /** Finds the recipe for an item or recipe id, preferring one whose inputs the inventory already covers. */
@@ -612,6 +620,8 @@ export interface StructureDef {
   storage?: number;
   shelter?: number;
   desc: string;
+  /** Found in the world (monuments), never built by agents. */
+  unbuildable?: boolean;
 }
 
 const S = (d: StructureDef) => d;
@@ -633,11 +643,12 @@ export const STRUCTURES: Record<string, StructureDef> = Object.fromEntries([
   S({ id: 'meeting_area', name: 'Meeting circle', w: 3, h: 3, blocks: false, materials: { wood: 8, stone: 6 }, labor: 80, hp: 120, desc: 'A place to gather. Speech here carries to everyone in the circle.' }),
   S({ id: 'grave', name: 'Grave', w: 1, h: 1, blocks: false, materials: { stone: 2 }, labor: 15, hp: 60, desc: 'A marked grave or memorial with an inscription.' }),
   S({ id: 'furnace', name: 'Furnace', w: 1, h: 2, blocks: true, materials: { stone: 20, wood: 10 }, labor: 80, hp: 250, desc: 'Smelts ore into metal, sulfur and high-grade metal, and wood into charcoal.' }),
-  S({ id: 'advanced_workshop', name: 'Advanced workshop', w: 3, h: 2, blocks: true, materials: { metal: 25, hq_metal: 4, wood: 20, stone: 10 }, labor: 350, hp: 500, desc: 'Tier 2 workbench: guns, grenades, plate armour, components. Also does everything a workshop does.' }),
+  S({ id: 'advanced_workshop', name: 'Advanced workshop', w: 3, h: 2, blocks: true, materials: { metal: 20, hq_metal: 4, wood: 20, stone: 10 }, labor: 350, hp: 500, desc: 'Tier 2 workbench: guns, grenades, plate armour, components. Also does everything a workshop does.' }),
   S({ id: 'engineering_bench', name: 'Engineering bench', w: 3, h: 2, blocks: true, materials: { hq_metal: 12, metal: 30, gears: 4, electronics: 1 }, labor: 500, hp: 600, desc: 'Tier 3 workbench: military weapons, rockets, demolition charges, power tools. Does everything lower benches do.' }),
   S({ id: 'rain_collector', name: 'Rain collector', w: 1, h: 1, blocks: true, materials: { wood: 10, cloth: 4 }, labor: 60, hp: 120, storage: 10, desc: 'Fills with drinkable water over time (more in rain); take "water" from it or drink beside it.' }),
   S({ id: 'spike_trap', name: 'Spike trap', w: 1, h: 1, blocks: false, materials: { wood: 6 }, labor: 20, hp: 50, desc: 'Hidden spikes: anyone outside your group who steps on it is badly hurt. Breaks after triggering.' }),
   S({ id: 'auto_turret', name: 'Auto-turret', w: 1, h: 1, blocks: true, materials: { hq_metal: 10, metal: 20, electronics: 2, gears: 2 }, labor: 250, hp: 400, storage: 12, desc: 'Shoots anyone within 8 tiles who is not you, your group or an ally. Load it with rifle rounds or pistol rounds using "store".' }),
+  S({ id: 'recycler', name: 'Recycler', w: 1, h: 1, blocks: true, materials: {}, labor: 0, hp: 5000, unbuildable: true, desc: 'An old machine at monuments that turns scrap into metal, high-grade metal, springs, gears, pipes, sheet metal and electronics (craft them while standing next to it).' }),
   S({ id: 'banner', name: 'Banner', w: 1, h: 1, blocks: false, materials: { wood: 2, cloth: 1 }, labor: 10, hp: 40, desc: 'Marks a claim. Carries a label. Counts strongly toward territory.' }),
 ].map((d) => [d.id, d]));
 

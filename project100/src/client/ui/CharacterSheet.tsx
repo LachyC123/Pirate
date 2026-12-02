@@ -9,7 +9,7 @@ import { itemIconUrl } from './portrait';
 
 const TIER_NAME = ['Primitive', 'Salvage', 'Gunsmith', 'Military'];
 const TIER_COLOR = ['#a7835a', '#9aa0a6', '#6fa8dc', '#c9a227'];
-const STATION: Record<string, string> = { none: 'anywhere', campfire: 'a campfire', furnace: 'a furnace', workshop: 'a workshop', advanced: 'an advanced workshop', engineering: 'an engineering bench' };
+const STATION: Record<string, string> = { none: 'anywhere', campfire: 'a campfire', furnace: 'a furnace', workshop: 'a workshop', advanced: 'an advanced workshop', engineering: 'an engineering bench', recycler: 'a recycler at a monument' };
 
 /** Plain-language facts about an item, one per line. */
 export function itemFacts(i: ItemDef): string[] {

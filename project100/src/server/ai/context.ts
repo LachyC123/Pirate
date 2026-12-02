@@ -172,7 +172,7 @@ export function buildContext(sim: Simulation, a: Agent): BuiltContext {
   const named = places.filter((p) => p.kind !== 'water' && p.kind !== 'sea').sort((p, q) => Math.hypot(p.x - a.x, p.y - a.y) - Math.hypot(q.x - a.x, q.y - a.y)).slice(0, 14);
   if (water.length) L(`Nearest known fresh water: ${water.slice(0, 3).map((w) => `(${w.x},${w.y}) ${r0(Math.hypot(w.x - a.x, w.y - a.y))} tiles ${dirName(w.x - a.x, w.y - a.y)}`).join('; ')}.`);
   else L('You do not know of any fresh water yet.');
-  for (const p of named) L(`- ${p.name} [${p.id}] at (${p.x},${p.y}), ${r0(Math.hypot(p.x - a.x, p.y - a.y))} tiles ${dirName(p.x - a.x, p.y - a.y)}${p.source === 'seen' ? '' : ` (told by ${sim.nameFor(a, p.source.slice(5))}, unverified)`}${p.note ? ` — ${p.note}` : ''}`);
+  for (const p of named) L(`- ${p.name} [${p.id}] at (${p.x},${p.y}), ${r0(Math.hypot(p.x - a.x, p.y - a.y))} tiles ${dirName(p.x - a.x, p.y - a.y)}${p.source === 'seen' ? '' : p.source === 'rumour' ? ' (a rumour everyone has heard; you have not been there)' : ` (told by ${sim.nameFor(a, p.source.slice(5))}, unverified)`}${p.note ? ` — ${p.note}` : ''}`);
   // remembered resource locations beyond sight
   const farRes: string[] = [];
   for (const res of ['berries', 'wood', 'stone', 'metal_ore', 'sulfur_ore', 'hq_ore', 'herbs', 'wheat', 'scrap']) {

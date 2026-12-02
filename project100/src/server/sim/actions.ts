@@ -441,7 +441,7 @@ export function beginAction(sim: Simulation, a: Agent, act: Action): Begin {
     case 'build': {
       const type = (act.structure ?? '').toLowerCase();
       const def = STRUCTURES[type];
-      if (!def) return { ok: false, error: `Unknown structure "${act.structure}". Buildable: ${Object.keys(STRUCTURES).join(', ')}.` };
+      if (!def || def.unbuildable) return { ok: false, error: `${def ? `${def.name}s cannot be built; they are only found at monuments.` : `Unknown structure "${act.structure}".`} Buildable: ${Object.keys(STRUCTURES).filter((k) => !STRUCTURES[k].unbuildable).join(', ')}.` };
       const forGroup = !!act.forGroup && !!a.groupId;
       const sites: Structure[] = [];
       const lineTypes = ['wall', 'fence'];

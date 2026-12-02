@@ -998,6 +998,7 @@ export class WorldScene extends Phaser.Scene {
         text(st.x * TILE + 8, st.y * TILE - 28, `⌂ ${st.name}`, grp?.color ?? '#ffe9b0', 13);
       }
       for (const lm of s.world.landmarks) if (['town', 'lake', 'mountains', 'forest'].includes(lm.kind)) text(lm.x * TILE, lm.y * TILE, lm.name, '#d7e3f4', 11);
+      for (const lm of s.world.landmarks) if (lm.kind === 'monument') text(lm.x * TILE, lm.y * TILE + 10, `⚑ ${lm.name}`, '#f2c46a', 12);
     }
     void STRUCTURES;
   }

@@ -17,6 +17,7 @@ const FEED: Record<string, [string, string]> = {
   charge_planted: ['🧨', 'raid'], theft: ['🖐', 'crime'], theft_attempt: ['🖐', 'crime'], betrayal: ['⚡', 'crime'], supply_drop: ['📦', 'world'], season: ['❄', 'world'],
   group_founded: ['⚑', 'politics'], leadership: ['👑', 'politics'], diplomacy: ['⚖', 'politics'], settlement_founded: ['⌂', 'world'], surrender: ['🏳', 'fight'],
   fire_bomb: ['🔥', 'raid'], turret: ['🎯', 'fight'], trap: ['🪤', 'fight'], crafted: ['🛠', 'world'], sabotage: ['💥', 'raid'],
+  raid_planned: ['🧨', 'raid'], fortified: ['🧱', 'world'], monument: ['⚑', 'world'],
 };
 
 /** Game-style notices for the most dramatic events, fading after a few seconds. */
@@ -45,6 +46,7 @@ export function KillFeed() {
 
 const WEIGHT: Record<string, number> = {
   death: 10, explosion: 9, raid: 9, break_in: 8, charge_planted: 8, fire_bomb: 8, turret: 7, trap: 7, crafted: 3, sabotage: 7, betrayal: 8, attack: 7, structure_destroyed: 7, surrender: 6, supply_drop: 6, leadership: 7,
+  raid_planned: 8, fortified: 3, monument: 3,
   group_founded: 6, diplomacy: 6, theft: 5, theft_attempt: 5, agreement: 4, trade: 3, medical: 4, settlement_founded: 5, construction_complete: 2, gift: 2,
 };
 export const directorHold = { until: 0 };

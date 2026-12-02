@@ -22,6 +22,27 @@ export interface Container {
   ruinId: string;
   inventory: Inventory;
   searchedBy: string[];
+  /** Loot table to refill from; defaults to the ruin's kind. */
+  loot?: string;
+  /** In-world minutes after being emptied before it refills; absent = never refills. */
+  refillMinutes?: number;
+  /** Tick it was found empty (refill countdown), or null/absent while it holds something. */
+  emptiedTick?: number | null;
+}
+
+export type MonumentKind = 'scrapyard' | 'radio_station' | 'military_outpost';
+
+/** A walled compound with refilling crates; harder monuments hold better loot and are guarded. */
+export interface Monument {
+  id: string;
+  kind: MonumentKind;
+  name: string;
+  /** 1 easy, 2 medium, 3 hard. */
+  tier: number;
+  x: number; y: number; w: number; h: number;
+  cx: number; cy: number;
+  recycler: [number, number] | null;
+  turrets: [number, number][];
 }
 
 export interface Ruin {
@@ -36,7 +57,7 @@ export interface Ruin {
 export interface Landmark {
   id: string;
   name: string;
-  kind: 'town' | 'lake' | 'forest' | 'mountains' | 'bridge' | 'hospital' | 'warehouse' | 'factory' | 'police' | 'farm' | 'coast' | 'hills' | 'settlement' | 'custom';
+  kind: 'town' | 'lake' | 'forest' | 'mountains' | 'bridge' | 'hospital' | 'warehouse' | 'factory' | 'police' | 'farm' | 'coast' | 'hills' | 'settlement' | 'monument' | 'custom';
   x: number; y: number;
   desc: string;
 }
@@ -70,6 +91,8 @@ export interface Structure {
   lockHp?: number;
   lockMaxHp?: number;
   thefts?: { tick: number; items: string; thief: string | null }[];
+  /** Part of a monument (recycler, guard turret): ownerless, rebuilt by the world. */
+  monumentId?: string;
 }
 
 export interface Animal {

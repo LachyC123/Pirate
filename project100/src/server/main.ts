@@ -169,7 +169,8 @@ api.get('/pricing', wrap((req) => priceFor(String(req.query.provider ?? ''), Str
 api.get('/experiments', wrap(() => listExperiments()));
 
 api.post('/experiments', wrap((req) => {
-  const config = ExperimentConfigSchema.parse(req.body);
+  // new worlds get monuments unless switched off; reruns of older worlds keep their original map
+  const config = ExperimentConfigSchema.parse({ monuments: true, ...req.body });
   if (totalAgents(config) < 1 || totalAgents(config) > 100) throw new Error('Agent count must be between 1 and 100.');
   for (const g of config.groups) if (g.controller === 'llm' && g.count > 0) {
     if (!g.provider || !g.model) throw new Error(`Group "${g.label}" needs a provider and a model.`);

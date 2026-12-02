@@ -71,6 +71,11 @@ export const ExperimentConfigSchema = z.object({
   seasonLengthDays: z.number().min(1).max(60).default(5),
   /** Supply crates dropped from the sky at random places, marked by red smoke. */
   supplyDrops: z.enum(['off', 'rare', 'frequent']).default('off'),
+  /**
+   * Monuments: walled compounds with refilling crates, recyclers and guard turrets.
+   * Left unset by worlds created before monuments existed, so their maps stay unchanged.
+   */
+  monuments: z.boolean().optional(),
 });
 export type ExperimentConfig = z.infer<typeof ExperimentConfigSchema>;
 
@@ -82,7 +87,7 @@ const DEFAULT_MODEL = { provider: 'anthropic' as const, model: 'claude-opus-5-5'
 
 function base(name: string, preset: string): ExperimentConfig {
   return ExperimentConfigSchema.parse({
-    name, preset, seed: 'genesis-' + Math.floor(Math.random() * 1e6),
+    name, preset, seed: 'genesis-' + Math.floor(Math.random() * 1e6), monuments: true,
     groups: [{ id: 'g1', label: 'Claude', count: 100, controller: 'llm', ...DEFAULT_MODEL }],
   });
 }

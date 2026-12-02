@@ -8,10 +8,10 @@ const CATEGORIES: [string, string][] = [
   ['death', 'Deaths'],
   ['group_founded,group_joined,group_left,group_dissolved,expulsion,leadership,leader_died,group_decision,group_proposal_rejected,currency', 'Factions & politics'],
   ['diplomacy,betrayal,agreement,agreement_fulfilled,promise_broken,surrender', 'Diplomacy & agreements'],
-  ['attack,infighting,sabotage,structure_destroyed,theft,theft_attempt,looting', 'Conflict & crime'],
+  ['attack,infighting,sabotage,structure_destroyed,theft,theft_attempt,looting,raid,raid_planned,break_in,charge_planted,explosion,turret', 'Conflict & raids'],
   ['trade,gift,payment,deposit,withdrawal,harvest', 'Economy'],
   ['construction_complete,construction_started,settlement_founded,settlement_abandoned', 'Construction & settlements'],
-  ['discovery,scavenge', 'Exploration'],
+  ['discovery,scavenge,monument,supply_drop', 'Exploration & monuments'],
   ['medical', 'Medical care'],
   ['intervention,auto_pause,controller_fallback,controller_restored', 'Observer & system'],
 ];

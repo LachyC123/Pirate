@@ -102,6 +102,8 @@ function spawnPoints(config: ExperimentConfig, world: World, total: number, rng:
     if (!world.inBounds(x, y)) return false;
     const i = world.idx(x, y);
     if (!world.mainland[i] || !world.passable(x, y)) return false;
+    // nobody wakes up inside (or right beside) a monument's walls
+    if (world.monuments.some((m) => x >= m.x - 6 && x < m.x + m.w + 6 && y >= m.y - 6 && y < m.y + m.h + 6)) return false;
     const t = world.terrain[i];
     return t !== T.FLOOR && t !== T.SHALLOW && t !== T.BRIDGE;
   };
