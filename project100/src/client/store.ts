@@ -4,7 +4,11 @@ import type { ExperimentConfig } from '../shared/config';
 
 export type View = 'observe' | 'setup' | 'experiments' | 'history' | 'analytics';
 
-export interface Speech { agentId: string; text: string; until: number; kind: 'say' | 'think' }
+/** A bubble: shown from `from` until `until` (performance.now() times). Each speaker's lines queue so every one can be read. */
+export interface Speech { agentId: string; text: string; from: number; until: number; kind: 'say' | 'think'; to: string | null; conv: string | null }
+
+/** How long a line stays up: long enough to read at a comfortable pace, whatever the world speed. */
+export const readMs = (text: string) => Math.max(3800, Math.min(12000, 2400 + text.length * 60));
 export interface Fx { kind: string; x: number; y: number; x2?: number; y2?: number; t: number }
 
 export const OVERLAYS = ['territory', 'population', 'resources', 'settlements', 'combat', 'trade', 'destinations', 'deaths', 'construction', 'danger', 'perception', 'labels', 'health'] as const;
@@ -69,7 +73,7 @@ function emit() {
   requestAnimationFrame(() => { scheduled = false; for (const l of listeners) l(); });
 }
 
-if (typeof window !== 'undefined') (window as any).__p100store = { get: () => state, set: (p: Partial<State>) => store.set(p) };
+if (typeof window !== 'undefined') (window as any).__p100store = { get: () => state, set: (p: Partial<State>) => store.set(p), handle: (m: ServerMessage) => handleMessage(m) };
 
 export const store = {
   get: () => state,
@@ -122,8 +126,26 @@ export function handleMessage(m: ServerMessage) {
     case 'speech': {
       if (s.replay?.active) break;
       const now = performance.now();
-      s.speech = s.speech.filter((x) => x.until > now && !(x.agentId === m.agentId && x.kind === m.kind));
-      s.speech.push({ agentId: m.agentId, text: m.text, kind: m.kind, until: now + (m.kind === 'say' ? 5500 : 4500) + Math.min(4000, m.text.length * 25) });
+      s.speech = s.speech.filter((x) => x.until > now);
+      if (m.kind === 'think') {
+        // only the latest thought matters
+        s.speech = s.speech.filter((x) => !(x.agentId === m.agentId && x.kind === 'think'));
+        s.speech.push({ agentId: m.agentId, text: m.text, kind: 'think', from: now, until: now + readMs(m.text), to: null, conv: null });
+      } else {
+        // queue behind this person's earlier lines; if they are talking faster than anyone can read,
+        // drop their oldest waiting line (the Talk tab keeps every word)
+        const mine = s.speech.filter((x) => x.agentId === m.agentId && x.kind === 'say').sort((p, q) => p.from - q.from);
+        const waiting = mine.filter((x) => x.from > now);
+        if (waiting.length >= 2) {
+          const drop = waiting[0];
+          s.speech = s.speech.filter((x) => x !== drop);
+          let t = Math.max(now, ...mine.filter((x) => x.from <= now).map((x) => x.until));
+          for (const w of waiting.slice(1)) { const d = w.until - w.from; w.from = t + 200; w.until = w.from + d; t = w.until; }
+        }
+        const last = s.speech.filter((x) => x.agentId === m.agentId && x.kind === 'say').reduce((t, x) => Math.max(t, x.until), 0);
+        const from = last > now ? last + 200 : now;
+        s.speech.push({ agentId: m.agentId, text: m.text, kind: 'say', from, until: from + readMs(m.text), to: m.to ?? null, conv: m.conv ?? null });
+      }
       if (m.kind === 'say') {
         s.chat = [...s.chat.slice(-199), { id: ++chatSeq, agentId: m.agentId, to: m.to ?? null, conv: m.conv ?? null, text: m.text, tick: m.tick, heard: m.heard ?? 0 }];
       }

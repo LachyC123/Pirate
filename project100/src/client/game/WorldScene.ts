@@ -38,6 +38,14 @@ interface AgentSprite {
   markerKey: string;
 }
 
+/** A stable, readable colour per conversation, so you can tell which bubbles belong together. */
+const CONV_COLOURS = [0xe8834a, 0x4aa3e8, 0x5bc46a, 0xc46ad8, 0xe8c24a, 0x4ad8c8, 0xe85a7a, 0x8a9ae8];
+function convColour(key: string): number {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return CONV_COLOURS[h % CONV_COLOURS.length];
+}
+
 export class WorldScene extends Phaser.Scene {
   private chunkImages: Phaser.GameObjects.Image[] = [];
   private nodeSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -658,14 +666,18 @@ export class WorldScene extends Phaser.Scene {
     type Cand = { key: string; sp: (typeof s.speech)[number]; a: AgentSprite; pri: number };
     const cands: Cand[] = [];
     for (const sp of s.speech) {
-      if (sp.until < now) continue;
+      if (sp.until < now || sp.from > now) continue; // queued lines wait their turn
       if (sp.kind === 'think' && !(s.showThoughts || s.selected === sp.agentId)) continue;
       // zoomed far out, a crowd of bubbles hides the map: only the selected person keeps theirs
       if (zoom < 0.9 && s.selected !== sp.agentId && !s.showThoughts) continue;
       const a = this.agentSprites.get(sp.agentId);
       if (!a) continue;
       if (a.x < view.x - 40 || a.x > view.right + 40 || a.y < view.y - 20 || a.y > view.bottom + 200) continue;
-      cands.push({ key: sp.agentId + sp.kind, sp, a, pri: (s.selected === sp.agentId ? 1e9 : 0) + (sp.kind === 'say' ? 1e6 : 0) + sp.until });
+      const key = sp.agentId + sp.kind;
+      const other = cands.findIndex((c) => c.key === key);
+      if (other >= 0) { if (cands[other].sp.from <= sp.from) continue; cands.splice(other, 1); }
+      const inTalk = s.selected && (sp.agentId === s.selected || sp.to === s.selected);
+      cands.push({ key, sp, a, pri: (s.selected === sp.agentId ? 2e9 : inTalk ? 1e9 : 0) + (sp.kind === 'say' ? 1e6 : 0) + sp.until });
     }
     cands.sort((p, q) => q.pri - p.pri);
     const shown = cands.slice(0, maxShown);
@@ -679,8 +691,12 @@ export class WorldScene extends Phaser.Scene {
     for (const { key, sp, a } of shown) {
       let b = this.bubbles.get(key);
       const name = s.agentMap.get(sp.agentId)?.name ?? '';
+      const toName = sp.to ? s.agentMap.get(sp.to)?.name ?? null : null;
       const body = sp.text.length > maxChars ? sp.text.slice(0, maxChars - 2).replace(/\s+\S*$/, '') + '…' : sp.text;
-      const text = sp.kind === 'think' ? `💭 ${name}: ${body}` : `${name}: ${body}`;
+      // first line says who is talking to whom; the words follow underneath
+      const head = sp.kind === 'think' ? `💭 ${name} thinks` : toName ? `${name} → ${toName}` : `${name} (to anyone nearby)`;
+      const text = `${head}\n${body}`;
+      const col = sp.kind === 'think' ? 0x9fb3e0 : convColour(sp.conv ?? [sp.agentId, sp.to ?? ''].sort().join('|'));
       const fresh = !b;
       if (!b) {
         b = this.add.text(0, 0, '', {
@@ -704,9 +720,25 @@ export class WorldScene extends Phaser.Scene {
       placed.push({ l: ax - w / 2, r: ax + w / 2, t: bottom - h, b: bottom });
       const y = fresh ? bottom : b.y + (bottom - b.y) * 0.35; // ease, so bubbles do not jump about
       b.setPosition(ax, y);
-      const alpha = Math.min(1, (sp.until - now) / 600);
+      const alpha = Math.min(1, (sp.until - now) / 600, (now - sp.from) / 250);
       b.setAlpha(alpha);
-      if (ay - y > 6 * sc) lines.lineStyle(Math.max(1, sc), sp.kind === 'think' ? 0x9fb3e0 : 0xf5efdf, 0.75 * alpha).lineBetween(ax, y, ax, ay);
+      // a coloured frame: every line of the same conversation shares a colour
+      lines.lineStyle(Math.max(1.5, 2 * sc), col, alpha).strokeRect(ax - w / 2, y - h, w, h);
+      if (ay - y > 6 * sc) lines.lineStyle(Math.max(1, sc), col, 0.8 * alpha).lineBetween(ax, y, ax, ay);
+      // and a dashed line on the ground from the speaker to the person addressed
+      const tgt = sp.to ? this.agentSprites.get(sp.to) : undefined;
+      if (tgt && sp.kind === 'say') {
+        const x0 = a.x, y0 = a.y - 12, x1 = tgt.x, y1 = tgt.y - 12, len = Math.hypot(x1 - x0, y1 - y0);
+        if (len > 6 && len < 400) {
+          lines.lineStyle(Math.max(1, 1.5 / zoom * 1.4), col, 0.7 * alpha);
+          const dash = 5 / zoom * 1.4, n = Math.floor(len / (dash * 2));
+          for (let k = 0; k < n; k++) {
+            const t0 = (k * 2 * dash) / len, t1 = Math.min(1, (k * 2 * dash + dash) / len);
+            lines.lineBetween(x0 + (x1 - x0) * t0, y0 + (y1 - y0) * t0, x0 + (x1 - x0) * t1, y0 + (y1 - y0) * t1);
+          }
+          lines.fillStyle(col, 0.9 * alpha).fillCircle(x1, y1, 2.5 / zoom * 1.4);
+        }
+      }
     }
   }
 
