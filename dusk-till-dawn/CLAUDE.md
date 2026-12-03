@@ -240,12 +240,13 @@ Roles: Rusher, Wrecker (walls), Hunter (players), Saboteur (turrets/lights), Sne
 - **Body (14):** Padded jacket, Tyre armour, Hide vest, Scrap plate / Kevlar vest, Riot armour, Ghillie suit, Firefighter coat, Hazmat suit / Exo-frame, Alloy plate, Reactive armour, Phase cloak, Frost-hide coat.
 - **Trinkets (14):** Lucky rabbit's foot, Dog tags, Old compass, Rusty locket, Tin whistle / Ammo belt, Adrenal pump, Spark plug, Hunter's tooth, Scope charm / Second heart, Void shard, Old pocket watch, Generator key.
 
-### 7.6 Still to detail (draft them in the spreadsheet as you reach them)
-- **Upgrade cards (~150)** across Personal, Weapon, Class (8 sets), Base and Team; plus item perks for rarity rolls (pierce, ignite, chain lightning on crit, explode on kill, faster reload, bigger magazine, life steal, extra knockback, ammo refund on kill, bonus damage to enemies attacking walls).
-- **Consumables:** raw food, cooked meals with buffs, bandages, medkits, stims, antidotes, night-vision tonic, revive kits.
-- **Materials and stations:** low (wood, stone, scrap, cloth, bone, berries, raw meat), medium (steel, copper wire, gunpowder, circuit boards, toxic resin, sulfur, oil), high (alloy, power cells, void crystal, crystal ore, boss cores). Stations: Workbench I–III, Campfire/Stove, Smelter, Ammo bench, Chemistry table, Artefact altar.
-- **Survivor traits:** e.g. Brave, Clumsy, Sharp-eyed, Night owl, Tinkerer, Glutton, Medic-trained, Coward, Lucky, Grumpy.
-- **Places:** ruined lab, flooded mall, radio tower, crashed plane, farmstead, military checkpoint, ice cave, sunken church, scrapyard, observatory; each with a secret and a puzzle.
+### 7.6 Also in the design doc (fully detailed there: read the tabs before building these)
+- **Upgrade cards (144 + 8 synergies)** across Personal, Weapon, Class (6 per class), Base and Team; plus 30 item perks for rarity rolls (pierce, ignite, chain lightning on crit, explode on kill, faster reload, bigger magazine, life steal, extra knockback, ammo refund on kill, bonus damage to enemies attacking walls).
+- **Consumables (40):** raw food, cooked meals with buffs, bandages, medkits, stims, antidotes, night-vision tonic, revive kits.
+- **Materials (33) and stations (12):** low (wood, stone, scrap, cloth, bone, berries, raw meat), medium (steel, copper wire, gunpowder, circuit boards, toxic resin, sulfur, oil), high (alloy, power cells, void crystal, crystal ore, boss cores). Stations: Workbench I–III, Campfire/Stove, Smelter, Ammo bench, Chemistry table, Artefact altar.
+- **Survivors:** 6 rescue situations, 5 jobs, 23 traits, e.g. Brave, Clumsy, Sharp-eyed, Night owl, Tinkerer, Glutton, Medic-trained, Coward, Lucky, Grumpy.
+- **Places:** 16 handmade sites (4 per biome, each with a secret and a challenge), 6 dungeons with mini-bosses, 8 puzzle kinds, 8 lures, 8 surprises, 10 world events.
+- **Look and sound** for every enemy and weapon (ElevenLabs prompts included) are in the Enemies and Weapons tabs.
 
 ## 8. Setup (do in order; the brothers do the sign-in steps)
 1. **Check tools:** Unity Hub with Unity 6 LTS (the version TopDown Engine's Asset Store page supports) and Windows Build Support; Git + Git LFS (`git lfs install`); Blender; `uv`. Check with `git --version`, `git lfs version`, `uv --version`.
